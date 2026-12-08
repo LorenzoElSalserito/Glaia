@@ -38,10 +38,10 @@ describe('AppSettingsSchema', () => {
 })
 
 describe('global zoom', () => {
-  it.each([0.25, 0.5, 0.75, 1, 1.25, 1.5])('accepts supported factor %s', (zoomFactor) => {
+  it.each([0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2])('accepts supported factor %s', (zoomFactor) => {
     expect(AppSettingsSchema.parse({ schemaVersion: '1.0', zoomFactor }).zoomFactor).toBe(zoomFactor)
   })
-  it.each([0, -1, 0.3, 2, 100, NaN, Infinity, '1', null])('rejects invalid factor %s', (zoomFactor) => {
+  it.each([0, -1, 0.3, 2.5, 100, NaN, Infinity, '1', null])('rejects invalid factor %s', (zoomFactor) => {
     expect(AppSettingsSchema.safeParse({ schemaVersion: '1.0', zoomFactor }).success).toBe(false)
   })
 })

@@ -1,20 +1,30 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
 import type {
   AppSettings,
+  DonationAppealInfo,
   ProviderManifest,
+  UpdateReminderInfo,
   ProviderViewState,
 } from '../../shared/contracts'
 import { SettingsPanel } from './SettingsPanel'
 import { ProviderForm } from './ProviderForm'
 import { AboutPanel } from './AboutPanel'
 import { ProviderDetailsPanel } from './ProviderDetailsPanel'
+import { DonationAppeal } from './DonationAppeal'
+import { UpdateReminder } from './UpdateReminder'
+import { QuickSwitcher } from './QuickSwitcher'
 import { I18nProvider, translate } from './i18n'
+import { moveItem } from '../../shared/providerOrder'
+import { ICONS, Icon } from './Icon'
+import { useRovingToolbar } from './useRovingToolbar'
+import { shortcutLabel, shortcutAria } from './shortcuts'
 
 type Modal =
   | { kind: 'none' }
@@ -23,6 +33,17 @@ type Modal =
   | { kind: 'create' }
   | { kind: 'edit'; provider: ProviderManifest }
   | { kind: 'details'; provider: ProviderManifest }
+  | { kind: 'appeal'; info: DonationAppealInfo }
+  | { kind: 'update'; info: UpdateReminderInfo }
+  | { kind: 'switcher' }
+
+type Notice = Extract<Modal, { kind: 'appeal' | 'update' }>
+
+/** True when the pointer is over the lower half of a sidebar row: drop after it. */
+const isLowerHalf = (event: React.DragEvent<HTMLElement>) => {
+  const rect = event.currentTarget.getBoundingClientRect()
+  return event.clientY > rect.top + rect.height / 2
+}
 
 function App(): JSX.Element {
   const [providers, setProviders] = useState<ProviderManifest[]>([])
@@ -32,6 +53,22 @@ function App(): JSX.Element {
   const [modal, setModal] = useState<Modal>({ kind: 'none' })
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const webviewHostRef = useRef<HTMLDivElement>(null)
+  const sidebarRef = useRef<HTMLElement>(null)
+  const mainRef = useRef<HTMLElement>(null)
+  const noticesAsked = useRef(false)
+  const [statusHeld, setStatusHeld] = useState(false)
+  const addButtonRef = useRef<HTMLButtonElement>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  const toolbarKeys = useRovingToolbar(toolbarRef)
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null)
+  /** Provider whose sidebar button takes the focus back after a keyboard move. */
+  const refocusId = useRef<string | null>(null)
+  const providersRef = useRef(providers)
+  providersRef.current = providers
+  const modalRef = useRef(modal)
+  modalRef.current = modal
+  const [pendingNotice, setPendingNotice] = useState<Notice | null>(null)
 
   const locale = settings?.locale ?? 'it'
   const t = useCallback(
@@ -68,8 +105,44 @@ function App(): JSX.Element {
       setViewState(state)
     })
     const unsubscribeSettings = window.glaia.settings.onChanged(setSettings)
-    return () => { unsubscribe(); unsubscribeSettings() }
+    // Ctrl+K opens the switcher, or closes it when open. Another dialog wins.
+    const unsubscribeSwitcher = window.glaia.app.onQuickSwitcher(() => {
+      setModal((current) => {
+        if (current.kind === 'none') return { kind: 'switcher' }
+        if (current.kind === 'switcher') return { kind: 'none' }
+        return current
+      })
+    })
+    // Ctrl+1…9 opens the provider at that position, unless a dialog is open.
+    const unsubscribeShortcut = window.glaia.app.onProviderShortcut((index) => {
+      const provider = providersRef.current[index]
+      if (provider && modalRef.current.kind === 'none') void selectRef.current(provider)
+    })
+    return () => { unsubscribe(); unsubscribeSettings(); unsubscribeSwitcher(); unsubscribeShortcut() }
   }, [reloadProviders, reloadSettings])
+
+  // Startup notices, asked once after settings (and so the locale) are known.
+  // At most one per startup: the monthly donation appeal wins, the six-monthly
+  // update reminder waits for a later launch. The main process decides and
+  // records both.
+  useEffect(() => {
+    if (!settings || noticesAsked.current) return
+    noticesAsked.current = true
+    const ask = async () => {
+      const appeal = await window.glaia.app.donationAppeal()
+      if (appeal.show) return setPendingNotice({ kind: 'appeal', info: appeal })
+      const update = await window.glaia.app.updateReminder()
+      if (update.show) setPendingNotice({ kind: 'update', info: update })
+    }
+    ask().catch((err) => window.glaia?.log.warn('startup notice check failed', String(err)))
+  }, [settings])
+
+  // Never cover another dialog: a notice waits until none is open.
+  useEffect(() => {
+    if (!pendingNotice || modal.kind !== 'none') return
+    setModal(pendingNotice)
+    setPendingNotice(null)
+  }, [pendingNotice, modal.kind])
 
   // Keep main process informed of the host element's layout rect so the
   // native WebContentsView sits exactly inside .webview-host.
@@ -107,12 +180,32 @@ function App(): JSX.Element {
     void window.glaia.providerView.setVisible(shouldShow)
   }, [activeProviderId, modal.kind])
 
-  // Auto-dismiss the status toast.
+  // While a dialog is open the rest of the shell is inert: no focus, no clicks,
+  // hidden from screen readers (WCAG 2.4.3, 4.1.2). A layout effect, so the
+  // shell is interactive again before a closing dialog gives focus back.
+  useLayoutEffect(() => {
+    const inert = modal.kind !== 'none'
+    for (const el of [sidebarRef.current, mainRef.current]) if (el) el.inert = inert
+  }, [modal.kind])
+
+  // Status messages fade after a while, but never while the pointer or the
+  // focus is on them (WCAG 2.2.1); they can also be closed at once.
   useEffect(() => {
-    if (!statusMessage) return
-    const id = window.setTimeout(() => setStatusMessage(null), 4000)
+    if (!statusMessage || statusHeld) return
+    const id = window.setTimeout(() => setStatusMessage(null), 6000)
     return () => window.clearTimeout(id)
-  }, [statusMessage])
+  }, [statusMessage, statusHeld])
+
+  // A dialog unmounts the notice without mouseleave or blur: release the hold.
+  useEffect(() => {
+    if (modal.kind !== 'none') setStatusHeld(false)
+  }, [modal.kind])
+
+  const dismissStatus = () => {
+    setStatusMessage(null)
+    setStatusHeld(false)
+    addButtonRef.current?.focus()
+  }
 
   // Apply theme + a11y attributes to <html>
   useEffect(() => {
@@ -126,6 +219,7 @@ function App(): JSX.Element {
       }
       return settings.theme
     }
+    root.lang = settings.locale
     root.dataset.theme = resolveTheme()
     root.dataset.compact = settings.compactSidebar ? 'true' : 'false'
     root.dataset.reducedMotion = settings.reducedMotion ? 'true' : 'false'
@@ -152,6 +246,56 @@ function App(): JSX.Element {
     await reloadProviders()
     setStatusMessage(t('status.providerUpdated', { name: provider.name }))
   }
+
+  const selectRef = useRef(handleSelect)
+  selectRef.current = handleSelect
+
+  // Optimistic: the sidebar moves at once, the main process saves the order.
+  const saveOrder = async (next: ProviderManifest[], moved: ProviderManifest) => {
+    setProviders(next)
+    try {
+      setProviders(await window.glaia.providers.reorder(next.map((p) => p.id)))
+      setStatusMessage(
+        t('sidebar.moved', {
+          name: moved.name,
+          position: next.findIndex((p) => p.id === moved.id) + 1,
+          total: next.length,
+        })
+      )
+    } catch (err) {
+      window.glaia?.log.error('failed to save provider order', String(err))
+      await reloadProviders()
+      setStatusMessage(t('sidebar.moveFailed'))
+    }
+  }
+
+  const moveProvider = (provider: ProviderManifest, delta: number) => {
+    const from = providers.findIndex((p) => p.id === provider.id)
+    const to = from + delta
+    if (from < 0 || to < 0 || to >= providers.length) return
+    void saveOrder(moveItem(providers, from, to), provider)
+  }
+
+  const dropOn = (target: ProviderManifest, after: boolean) => {
+    const from = providers.findIndex((p) => p.id === dragId)
+    let to = providers.findIndex((p) => p.id === target.id) + (after ? 1 : 0)
+    if (from < to) to -= 1
+    setDragId(null)
+    setDropTarget(null)
+    const moved = providers[from]
+    if (moved && to !== from) void saveOrder(moveItem(providers, from, to), moved)
+  }
+
+  // Keep the focus on a provider moved with Alt+arrows: reordering keyed
+  // rows moves the focused button in the DOM, which drops its focus.
+  useEffect(() => {
+    const id = refocusId.current
+    if (!id) return
+    refocusId.current = null
+    sidebarRef.current
+      ?.querySelector<HTMLElement>(`[data-provider-id="${CSS.escape(id)}"] .provider-row__select`)
+      ?.focus()
+  }, [providers])
 
   const handleDelete = async (provider: ProviderManifest) => {
     if (
@@ -211,7 +355,7 @@ function App(): JSX.Element {
   return (
     <I18nProvider locale={locale}>
       <div className="app">
-      <aside className="sidebar" aria-label={t('app.providerCatalog')}>
+      <aside ref={sidebarRef} className="sidebar" aria-label={t('app.providerCatalog')}>
         <div className="sidebar__header">
           <h1 className="sidebar__brand">{t('app.brand')}</h1>
           <div className="sidebar__actions">
@@ -222,7 +366,7 @@ function App(): JSX.Element {
               aria-label={t('sidebar.aboutAria')}
               title={t('sidebar.about')}
             >
-              i
+              <Icon path={ICONS.info} size={18} />
             </button>
             <button
               type="button"
@@ -231,7 +375,7 @@ function App(): JSX.Element {
               aria-label={t('sidebar.settingsAria')}
               title={t('sidebar.settings')}
             >
-              ⚙
+              <Icon path={ICONS.settings} size={18} />
             </button>
           </div>
         </div>
@@ -256,47 +400,117 @@ function App(): JSX.Element {
         </div>
 
         <p className="sidebar__section-label">{t('sidebar.providers')}</p>
-        <nav className="sidebar__nav" aria-label={t('app.providersAvailable')}>
+        <p id="provider-order-hint" className="sr-only">
+          {t('sidebar.reorderHint')}
+        </p>
+        <nav
+          className="sidebar__nav"
+          aria-label={t('app.providersAvailable')}
+          aria-describedby="provider-order-hint"
+        >
           {providers.length === 0 ? (
             <p className="sidebar__empty">{t('sidebar.empty')}</p>
           ) : (
             <ul className="sidebar__list">
-              {providers.map((p) => (
-                <li
-                  key={p.id}
-                  className="provider-row"
-                  aria-current={p.id === activeProviderId ? 'true' : 'false'}
-                >
-                  <button
-                    type="button"
-                    className="provider-row__select"
-                    onClick={() => handleSelect(p)}
-                    aria-pressed={p.id === activeProviderId}
-                    title={p.name}
+              {providers.map((p, index) => {
+                const shortcut = shortcutLabel(index)
+                return (
+                  <li
+                    key={p.id}
+                    className="provider-row"
+                    data-provider-id={p.id}
+                    data-active={p.id === activeProviderId ? 'true' : 'false'}
+                    data-dragging={p.id === dragId ? 'true' : undefined}
+                    data-drop={dropTarget?.id === p.id ? (dropTarget.after ? 'after' : 'before') : undefined}
+                    draggable
+                    onDragStart={(event) => {
+                      setDragId(p.id)
+                      event.dataTransfer.effectAllowed = 'move'
+                      event.dataTransfer.setData('text/plain', p.id)
+                    }}
+                    onDragOver={(event) => {
+                      if (!dragId) return
+                      event.preventDefault()
+                      event.dataTransfer.dropEffect = 'move'
+                      const after = isLowerHalf(event)
+                      if (dropTarget?.id !== p.id || dropTarget.after !== after) setDropTarget({ id: p.id, after })
+                    }}
+                    onDrop={(event) => {
+                      if (!dragId) return
+                      event.preventDefault()
+                      dropOn(p, isLowerHalf(event))
+                    }}
+                    onDragEnd={() => {
+                      setDragId(null)
+                      setDropTarget(null)
+                    }}
                   >
-                    {settings?.showProviderLabels === false ? p.id : p.name}
-                  </button>
-                  <div className="provider-row__menu">
                     <button
                       type="button"
-                      className="icon-button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setModal({ kind: 'details', provider: p })
+                      className="provider-row__select"
+                      onClick={() => handleSelect(p)}
+                      onKeyDown={(event) => {
+                        if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+                        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+                        event.preventDefault()
+                        refocusId.current = p.id
+                        moveProvider(p, event.key === 'ArrowUp' ? -1 : 1)
                       }}
-                      aria-label={t('sidebar.detailsAria', { name: p.name })}
-                      title={t('sidebar.details')}
+                      aria-current={p.id === activeProviderId ? 'page' : undefined}
+                      aria-keyshortcuts={shortcutAria(index)}
+                      title={shortcut ? t('sidebar.shortcutTitle', { name: p.name, shortcut }) : p.name}
                     >
-                      ⋯
+                      {settings?.showProviderLabels === false ? p.id : p.name}
                     </button>
-                  </div>
-                </li>
-              ))}
+                    <div className="provider-row__menu">
+                      <button
+                        type="button"
+                        className="icon-button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setModal({ kind: 'details', provider: p })
+                        }}
+                        aria-label={t('sidebar.detailsAria', { name: p.name })}
+                        title={t('sidebar.details')}
+                      >
+                        <Icon path={ICONS.more} size={18} />
+                      </button>
+                    </div>
+                  </li>
+                )
+              })}
             </ul>
           )}
         </nav>
 
+        {/* Visible copy of the status message. It lives in the sidebar because
+            the native provider view covers the main area. The live region that
+            announces it is at the root, outside the inert sidebar. */}
+        {statusMessage && modal.kind === 'none' && (
+          <div
+            className="sidebar__notice"
+            onMouseEnter={() => setStatusHeld(true)}
+            onMouseLeave={() => setStatusHeld(false)}
+            onFocus={() => setStatusHeld(true)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setStatusHeld(false)
+            }}
+          >
+            <p>{statusMessage}</p>
+            <button
+              type="button"
+              className="icon-button sidebar__notice-close"
+              onClick={dismissStatus}
+              aria-label={t('app.dismissStatus')}
+              title={t('app.dismissStatus')}
+            >
+              <Icon path={ICONS.close} size={16} />
+            </button>
+          </div>
+        )}
+
         <button
+          ref={addButtonRef}
           type="button"
           className="btn btn--primary"
           onClick={() => setModal({ kind: 'create' })}
@@ -305,12 +519,15 @@ function App(): JSX.Element {
         </button>
       </aside>
 
-      <main className="main" aria-label={t('app.providerArea')}>
+      <main ref={mainRef} className="main" aria-label={t('app.providerArea')}>
         {activeProvider && (
           <div
+            ref={toolbarRef}
             className="toolbar"
             role="toolbar"
             aria-label={t('app.navCommands')}
+            onKeyDown={toolbarKeys.onKeyDown}
+            onFocus={toolbarKeys.onFocus}
           >
             <div className="toolbar__group">
               <button
@@ -321,7 +538,7 @@ function App(): JSX.Element {
                 aria-label={t('toolbar.back')}
                 title={t('toolbar.back')}
               >
-                ←
+                <Icon path={ICONS.back} size={18} />
               </button>
               <button
                 type="button"
@@ -331,7 +548,7 @@ function App(): JSX.Element {
                 aria-label={t('toolbar.forward')}
                 title={t('toolbar.forward')}
               >
-                →
+                <Icon path={ICONS.forward} size={18} />
               </button>
               <button
                 type="button"
@@ -340,7 +557,7 @@ function App(): JSX.Element {
                 aria-label={t('toolbar.reload')}
                 title={t('toolbar.reload')}
               >
-                ↻
+                <Icon path={ICONS.reload} size={18} />
               </button>
               <button
                 type="button"
@@ -349,13 +566,12 @@ function App(): JSX.Element {
                 aria-label={t('toolbar.homeAria')}
                 title={t('toolbar.home')}
               >
-                ⌂
+                <Icon path={ICONS.home} size={18} />
               </button>
             </div>
             <div className="toolbar__divider" aria-hidden="true" />
             <div
               className="toolbar__url"
-              aria-live="polite"
               title={viewState?.currentUrl ?? activeProvider.startUrl}
             >
               {viewState?.currentUrl ?? activeProvider.startUrl}
@@ -369,7 +585,7 @@ function App(): JSX.Element {
                 aria-label={t('toolbar.hardReloadAria')}
                 title={t('toolbar.hardReload')}
               >
-                ⟳
+                <Icon path={ICONS.hardReload} size={18} />
               </button>
               <button
                 type="button"
@@ -378,7 +594,7 @@ function App(): JSX.Element {
                 aria-label={t('toolbar.openExternalAria')}
                 title={t('toolbar.openExternal')}
               >
-                ↗
+                <Icon path={ICONS.external} size={18} />
               </button>
             </div>
             <span
@@ -400,11 +616,7 @@ function App(): JSX.Element {
             )}
           </div>
         )}
-        <div
-          className="webview-host"
-          ref={webviewHostRef}
-          aria-label={t('app.providerContent')}
-        >
+        <div className="webview-host" ref={webviewHostRef}>
           {!activeProvider && (
             <div className="webview-host__placeholder">
               <div className="empty-state">
@@ -443,10 +655,34 @@ function App(): JSX.Element {
         />
       )}
       {modal.kind === 'about' && <AboutPanel onClose={closeModal} />}
+      {modal.kind === 'appeal' && <DonationAppeal info={modal.info} onClose={closeModal} />}
+      {modal.kind === 'switcher' && (
+        <QuickSwitcher
+          providers={providers}
+          activeProviderId={activeProviderId}
+          showLabels={settings?.showProviderLabels !== false}
+          onClose={closeModal}
+          onSelect={(provider) => {
+            closeModal()
+            void handleSelect(provider)
+          }}
+        />
+      )}
+      {modal.kind === 'update' && (
+        <UpdateReminder
+          info={modal.info}
+          onClose={closeModal}
+          onOpened={() => {
+            closeModal()
+            setStatusMessage(t('update.opened'))
+          }}
+        />
+      )}
       {modal.kind === 'create' && (
         <ProviderForm
           onClose={closeModal}
           onSubmit={handleCreate}
+          existingIds={providers.map((p) => p.id)}
         />
       )}
       {modal.kind === 'edit' && (
@@ -454,6 +690,7 @@ function App(): JSX.Element {
           initial={modal.provider}
           onClose={closeModal}
           onSubmit={handleUpdate}
+          existingIds={providers.map((p) => p.id)}
         />
       )}
       {modal.kind === 'details' && (
@@ -463,14 +700,16 @@ function App(): JSX.Element {
           onEdit={() => setModal({ kind: 'edit', provider: modal.provider })}
           onDelete={() => handleDelete(modal.provider)}
           onResetSession={() => handleResetSession(modal.provider)}
+          position={providers.findIndex((p) => p.id === modal.provider.id) + 1}
+          total={providers.length}
+          onMove={(delta) => moveProvider(modal.provider, delta)}
         />
       )}
 
-      {statusMessage && (
-        <div role="status" aria-live="polite" className="toast">
-          {statusMessage}
-        </div>
-      )}
+      {/* Always mounted so screen readers announce each new message (WCAG 4.1.3). */}
+      <div role="status" aria-live="polite" className="sr-only">
+        {statusMessage ?? ''}
+      </div>
       </div>
     </I18nProvider>
   )

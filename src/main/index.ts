@@ -16,8 +16,25 @@ import { promises as fs, readFileSync } from 'fs'
 import packageJson from '../../package.json'
 import { ProviderRegistry } from './registry'
 import { ViewManager } from './viewManager'
+import { isQuickSwitcherInput, providerShortcutIndex } from './shortcuts'
 import { SettingsManager } from './settings'
-import { getLogPath } from './appPaths'
+import { getDonationAppealPath, getLogPath, getUpdateReminderPath } from './appPaths'
+import { JsonStateStore } from './jsonStateStore'
+import {
+  answerAppeal,
+  appealNow,
+  countProviderOpen,
+  defaultAppealState,
+  donationUrl,
+  normalizeAppealState,
+} from './donationAppeal'
+import {
+  RELEASES_URL,
+  decideUpdateReminder,
+  defaultUpdateState,
+  normalizeUpdateState,
+  updateChannel,
+} from './updateReminder'
 import {
   configureFileLogging,
   createLogger,
@@ -29,7 +46,6 @@ import {
   AppSettingsSchema,
   GUI_ZOOM_FACTORS,
   IpcChannels,
-  ProviderManifestSchema,
   type AppSettings,
 } from '../shared/contracts'
 import { LOG_IPC_CHANNEL, type LogRecord, type LogLevel } from '../shared/logger'
@@ -37,6 +53,10 @@ import { LOG_IPC_CHANNEL, type LogRecord, type LogLevel } from '../shared/logger
 const log = rootLogger.child('main')
 const registry = new ProviderRegistry()
 const settingsManager = new SettingsManager()
+const donationStore = new JsonStateStore(getDonationAppealPath(), normalizeAppealState, defaultAppealState)
+const updateStore = new JsonStateStore(getUpdateReminderPath(), normalizeUpdateState, defaultUpdateState)
+/** One notice per startup: when the donation appeal shows, the update reminder waits. */
+let donationAppealShown = false
 let mainWindow: BrowserWindow | null = null
 let splashWindow: BrowserWindow | null = null
 let viewManager: ViewManager | null = null
@@ -61,6 +81,8 @@ const mainMessages: Record<Locale, Record<string, string>> = {
     menuCopy: 'Copia',
     menuPaste: 'Incolla',
     menuSelectAll: 'Seleziona tutto',
+    menuSwitchFocus: 'Passa tra interfaccia e provider',
+    menuQuickSwitcher: 'Passa a un provider…',
   },
   en: {
     exportTitle: 'Export provider catalog',
@@ -76,6 +98,8 @@ const mainMessages: Record<Locale, Record<string, string>> = {
     menuCopy: 'Copy',
     menuPaste: 'Paste',
     menuSelectAll: 'Select All',
+    menuSwitchFocus: 'Switch between interface and provider',
+    menuQuickSwitcher: 'Go to a provider…',
   },
 }
 
@@ -120,7 +144,7 @@ function createSplashWindow(): void {
   })
 
   const html = `<!doctype html>
-<html>
+<html lang="${settingsManager.get().locale}">
 <head>
 <meta charset="utf-8">
 <style>
@@ -132,6 +156,7 @@ body{display:grid;place-items:center}
 .bar{width:180px;height:4px;border-radius:999px;background:#26272e;overflow:hidden}
 .bar::before{content:"";display:block;width:40%;height:100%;background:#60a5fa;border-radius:inherit;animation:load 1.1s ease-in-out infinite}
 @keyframes load{0%{transform:translateX(-100%)}100%{transform:translateX(280%)}}
+@media (prefers-reduced-motion: reduce){.bar::before{animation:none;width:100%}}
 </style>
 </head>
 <body><main class="splash" aria-label="Glaia"><img class="mark" src="${getSplashIconDataUrl()}" alt="Glaia icon" /><div class="title">Glaia</div><div class="bar"></div></main></body>
@@ -204,10 +229,23 @@ function buildApplicationMenu(): void {
     { type: 'separator' },
     { label: 'Zoom 100%', accelerator: 'CommandOrControl+0', click: () => { void updateSettings({ zoomFactor: 1 }) } },
     { label: 'Zoom +', accelerator: 'CommandOrControl+Plus', click: () => { void stepZoom(1) } },
+    // Ctrl+= zooms in without Shift on US-style layouts.
+    { label: 'Zoom +', accelerator: 'CommandOrControl+=', visible: false, acceleratorWorksWhenHidden: true, click: () => { void stepZoom(1) } },
     { label: 'Zoom −', accelerator: 'CommandOrControl+-', click: () => { void stepZoom(-1) } },
+    { type: 'separator' },
+    { label: mainT('menuSwitchFocus'), accelerator: 'F6', click: () => viewManager?.toggleFocus() },
+    // The key itself is handled in before-input-event (createMainWindow); the
+    // menu only shows it.
+    { label: mainT('menuQuickSwitcher'), accelerator: 'CommandOrControl+K', registerAccelerator: false, click: () => toggleQuickSwitcher() },
     { type: 'separator' }, { role: 'togglefullscreen' },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+function toggleQuickSwitcher(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  mainWindow.webContents.focus()
+  mainWindow.webContents.send(IpcChannels.QuickSwitcherToggle)
 }
 
 async function stepZoom(direction: number): Promise<void> {
@@ -284,7 +322,22 @@ async function createWindow(): Promise<void> {
   })
 
   mainWindow = window
-  viewManager = new ViewManager(window, settingsManager)
+  // App shortcuts (Ctrl+K, Ctrl+1…9) are caught before the page sees them, in
+  // the shell and in the provider view alike: a site's own Ctrl+K does not run
+  // inside Glaia.
+  const onShortcut = (event: Electron.Event, input: Electron.Input) => {
+    if (isQuickSwitcherInput(input)) {
+      event.preventDefault()
+      toggleQuickSwitcher()
+      return
+    }
+    const index = providerShortcutIndex(input)
+    if (index === null) return
+    event.preventDefault()
+    window.webContents.send(IpcChannels.ProviderShortcut, index)
+  }
+  window.webContents.on('before-input-event', onShortcut)
+  viewManager = new ViewManager(window, settingsManager, onShortcut)
   const fitMonitor = () => {
     if (window.isDestroyed() || window.isFullScreen() || window.isMaximized()) return
     const bounds = window.getBounds()
@@ -344,6 +397,7 @@ async function createWindow(): Promise<void> {
       if (provider && viewManager) {
         log.info('restoring last selected provider', { id: provider.id })
         viewManager.openProvider(provider)
+        void recordProviderOpen()
       }
     }
   })
@@ -358,8 +412,64 @@ async function createWindow(): Promise<void> {
   }
 }
 
+async function recordProviderOpen(): Promise<void> {
+  try {
+    await donationStore.update((state) => countProviderOpen(state, appealNow()))
+  } catch (error) {
+    log.warn('donation appeal counter not saved', { error: String(error) })
+  }
+}
+
 function registerIpcHandlers(): void {
   ipcMain.handle(IpcChannels.AppGetVersion, () => appVersion)
+  ipcMain.handle(IpcChannels.AppUpdateReminder, async () => {
+    // The donation appeal wins: the reminder is not recorded either, so it
+    // shows on the next launch.
+    const { show, record } = donationAppealShown
+      ? { show: false, record: null }
+      : decideUpdateReminder(new Date(__GLAIA_BUILD_DATE__), updateStore.get().lastShownAt, appealNow())
+    if (record) {
+      try {
+        await updateStore.update((state) => ({ ...state, lastShownAt: record }))
+      } catch (error) {
+        log.warn('update reminder date not saved', { error: String(error) })
+      }
+    }
+    if (show) log.info('showing update reminder', { builtAt: __GLAIA_BUILD_DATE__ })
+    return {
+      show,
+      version: appVersion,
+      builtAt: __GLAIA_BUILD_DATE__,
+      channel: updateChannel(process.platform, process.env, app.isPackaged),
+    }
+  })
+  ipcMain.handle(IpcChannels.AppOpenReleases, async () => {
+    log.info('opening release page')
+    await shell.openExternal(RELEASES_URL)
+    return true
+  })
+  ipcMain.handle(IpcChannels.AppDonationAppeal, async () => {
+    const { info, next } = answerAppeal(donationStore.get(), appealNow(), registry.list().length)
+    if (next) {
+      try {
+        await donationStore.update(() => next)
+      } catch (error) {
+        log.warn('donation appeal month not saved', { error: String(error) })
+      }
+    }
+    if (info.show) {
+      donationAppealShown = true
+      log.info('showing monthly donation appeal')
+    }
+    return info
+  })
+  ipcMain.handle(IpcChannels.AppDonate, async (_event, amount: unknown) => {
+    const url = donationUrl(amount)
+    if (!url) throw new Error('amount not allowed')
+    log.info('opening donation page', { amount: amount ?? null })
+    await shell.openExternal(url)
+    return true
+  })
   ipcMain.handle(IpcChannels.AppReportBug, async () => {
     const mailto = buildBugReportMailto()
     log.info('opening bug report mail')
@@ -422,6 +532,12 @@ function registerIpcHandlers(): void {
     }
   )
 
+  ipcMain.handle(IpcChannels.ProvidersReorder, async (_event, ids: unknown) => {
+    const list = await registry.reorder(ids)
+    log.info('providers reordered', { count: list.length })
+    return list
+  })
+
   ipcMain.handle(
     IpcChannels.ProvidersResetSession,
     async (_event, providerId: unknown) => {
@@ -481,7 +597,9 @@ function registerIpcHandlers(): void {
       if (!provider || !viewManager) return false
       log.info('open provider view', { id: providerId })
       viewManager.openProvider(provider)
+      viewManager.focusProvider()
       await settingsManager.update({ selectedProviderId: providerId })
+      void recordProviderOpen()
       return true
     }
   )
@@ -596,11 +714,10 @@ app.whenReady().then(async () => {
   log.info('registry loaded', { count: registry.list().length })
   await settingsManager.load()
   log.info('settings loaded', settingsManager.get())
+  await donationStore.load()
+  await updateStore.load()
   buildApplicationMenu()
   registerIpcHandlers()
-
-  void ProviderManifestSchema
-
   await createWindow()
 
   app.on('activate', () => {

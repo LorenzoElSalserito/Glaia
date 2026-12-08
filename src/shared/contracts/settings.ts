@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
-export const GUI_ZOOM_FACTORS = [0.25, 0.5, 0.75, 1, 1.25, 1.5] as const
-export const GuiZoomSchema = z.union([z.literal(0.25), z.literal(0.5), z.literal(0.75), z.literal(1), z.literal(1.25), z.literal(1.5)])
+export const GUI_ZOOM_FACTORS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const
+export const GuiZoomSchema = z.union([z.literal(0.25), z.literal(0.5), z.literal(0.75), z.literal(1), z.literal(1.25), z.literal(1.5), z.literal(1.75), z.literal(2)])
 
 export const AppSettingsSchema = z.object({
   schemaVersion: z.literal('1.0'),

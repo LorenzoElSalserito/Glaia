@@ -4,9 +4,12 @@ import { LOG_IPC_CHANNEL, nowIso, type LogLevel, type LogRecord } from '../share
 import type { GlaiaApi, ImportResult } from './index.d'
 import type {
   AppSettings,
+  DonationAmount,
+  DonationAppealInfo,
   ProviderManifest,
   ProviderViewBounds,
   ProviderViewState,
+  UpdateReminderInfo,
 } from '../shared/contracts/index'
 
 function forwardLog(level: LogLevel, message: string, data?: unknown): void {
@@ -30,6 +33,24 @@ const api: GlaiaApi = {
       ipcRenderer.invoke(IpcChannels.AppGetVersion),
     reportBug: (): Promise<boolean> =>
       ipcRenderer.invoke(IpcChannels.AppReportBug),
+    donationAppeal: (): Promise<DonationAppealInfo> =>
+      ipcRenderer.invoke(IpcChannels.AppDonationAppeal),
+    donate: (amount?: DonationAmount): Promise<boolean> =>
+      ipcRenderer.invoke(IpcChannels.AppDonate, amount),
+    updateReminder: (): Promise<UpdateReminderInfo> =>
+      ipcRenderer.invoke(IpcChannels.AppUpdateReminder),
+    openReleases: (): Promise<boolean> =>
+      ipcRenderer.invoke(IpcChannels.AppOpenReleases),
+    onQuickSwitcher: (callback: () => void): (() => void) => {
+      const handler = () => callback()
+      ipcRenderer.on(IpcChannels.QuickSwitcherToggle, handler)
+      return () => { ipcRenderer.removeListener(IpcChannels.QuickSwitcherToggle, handler) }
+    },
+    onProviderShortcut: (callback: (index: number) => void): (() => void) => {
+      const handler = (_event: unknown, index: number) => callback(index)
+      ipcRenderer.on(IpcChannels.ProviderShortcut, handler)
+      return () => { ipcRenderer.removeListener(IpcChannels.ProviderShortcut, handler) }
+    },
   },
   providers: {
     list: (): Promise<ProviderManifest[]> =>
@@ -46,6 +67,8 @@ const api: GlaiaApi = {
       ipcRenderer.invoke(IpcChannels.ProvidersExport),
     import: (): Promise<ImportResult | null> =>
       ipcRenderer.invoke(IpcChannels.ProvidersImport),
+    reorder: (ids: string[]): Promise<ProviderManifest[]> =>
+      ipcRenderer.invoke(IpcChannels.ProvidersReorder, ids),
   },
   providerView: {
     open: (providerId: string): Promise<boolean> =>

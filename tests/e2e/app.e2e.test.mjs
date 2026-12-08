@@ -29,7 +29,7 @@ function launchOptions() {
     ...(process.env.GLAIA_E2E_EXECUTABLE ? { executablePath: process.env.GLAIA_E2E_EXECUTABLE } : {}),
     args: [...(process.env.GLAIA_E2E_EXECUTABLE ? [] : [path.join(root, 'tests/e2e/launch.cjs')]), '--no-sandbox', '--disable-gpu'],
     cwd: root,
-    env: { ...process.env, GLAIA_TEST_DIR: testDir, GLAIA_TEST_MAIN: mainEntry, XDG_CONFIG_HOME: path.join(testDir, 'config'), XDG_CACHE_HOME: path.join(testDir, 'cache') },
+    env: { ...process.env, GLAIA_TEST_DIR: testDir, GLAIA_TEST_MAIN: mainEntry, TMPDIR: path.join(testDir, 'tmp'), XDG_CONFIG_HOME: path.join(testDir, 'config'), XDG_CACHE_HOME: path.join(testDir, 'cache') },
     timeout: 30_000,
   }
 }
@@ -37,6 +37,7 @@ function launchOptions() {
 before(async () => {
   testDir = await mkdtemp(path.join(os.tmpdir(), 'glaia-e2e-'))
   await mkdir(path.join(testDir, 'profile'))
+  await mkdir(path.join(testDir, 'tmp'))
   await mkdir(path.join(testDir, 'config'))
   await writeFile(path.join(testDir, 'config', 'user-dirs.dirs'), `XDG_DOCUMENTS_DIR="${testDir}"\n`)
   app = await electron.launch(launchOptions())
@@ -217,7 +218,7 @@ test('empty state text and actions stay complete across all resolution/zoom comb
     await app.evaluate(({ BrowserWindow }, [width, height]) => {
       BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith('file:')).setContentSize(width, height)
     }, [width, height])
-    for (const zoomFactor of [0.25, 0.5, 0.75, 1, 1.25, 1.5]) {
+    for (const zoomFactor of [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]) {
       await page.evaluate((zoomFactor) => window.glaia.settings.update({ zoomFactor }), zoomFactor)
       await poll(async () => Math.abs((await nativeState()).zoom - zoomFactor) < 0.001, 'empty state zoom applied')
       await assertTextNotClipped('.empty-state')
@@ -248,7 +249,7 @@ test('local provider fixture opens through the real UI', async () => {
 
 const sizes = [[800, 600], [1024, 768], [1280, 720], [1366, 768], [1920, 1080], [2560, 1440], [3840, 2160]]
 for (const [width, height] of sizes) {
-  for (const factor of [0.25, 0.5, 0.75, 1, 1.25, 1.5]) {
+  for (const factor of [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]) {
     test(`responsive GUI ${width}x${height} at ${factor * 100}%`, async () => {
       await app.evaluate(({ BrowserWindow }, { width, height }) => {
         const window = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith('file:'))
@@ -265,7 +266,7 @@ for (const [width, height] of sizes) {
       })
       assert.ok(modalFits, 'settings fit viewport without horizontal clipping')
       await assertTextNotClipped('.modal')
-      if (process.env.GLAIA_E2E_ARTIFACTS && [800, 3840].includes(width) && [0.25, 1.5].includes(factor)) {
+      if (process.env.GLAIA_E2E_ARTIFACTS && [800, 3840].includes(width) && [0.25, 2].includes(factor)) {
         await mkdir(process.env.GLAIA_E2E_ARTIFACTS, { recursive: true })
         await page.evaluate(async () => {
           document.getAnimations().forEach((animation) => animation.finish())

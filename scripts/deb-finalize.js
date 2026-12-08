@@ -70,7 +70,7 @@ function fixControl(file, version) {
 }
 function buildCopyright(pkg) {
   const holder = `${pkg.author.name} <${pkg.author.email}>`
-  return `Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\nUpstream-Name: ${PKG_NAME}\nUpstream-Contact: ${holder}\nSource: ${pkg.homepage || 'https://github.com/LorenzoElSalserito/Glaia'}\n\nFiles: *\nCopyright: 2026 ${holder}\nLicense: AGPL-3\n\nLicense: AGPL-3\n This program is free software: you can redistribute it and/or modify\n it under the terms of the GNU Affero General Public License version 3\n as published by the Free Software Foundation.\n .\n On Debian systems, the complete license text is available in\n /usr/share/common-licenses/AGPL-3.\n`
+  return `Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\nUpstream-Name: ${PKG_NAME}\nUpstream-Contact: ${holder}\nSource: ${pkg.homepage || 'https://github.com/LorenzoElSalserito/Glaia'}\n\nFiles: *\nCopyright: 2026 ${holder}\nLicense: AGPL-3\n\nLicense: AGPL-3\n This program is free software: you can redistribute it and/or modify\n it under the terms of the GNU Affero General Public License version 3\n as published by the Free Software Foundation.\n .\n The complete license text is included in\n /usr/share/doc/glaia/LICENSE.\n`
 }
 function buildAutostartEntry(pkg) {
   return `[Desktop Entry]\nType=Application\nName=${pkg.build.productName}\nComment=${pkg.build.linux.synopsis}\nExec=/opt/${pkg.build.productName}/${pkg.build.linux.executableName} %U\nIcon=${PKG_NAME}\nTerminal=false\nStartupWMClass=${pkg.build.linux.executableName}\nCategories=Office;\nHidden=true\nNoDisplay=true\nX-GNOME-Autostart-enabled=false\n`
@@ -126,12 +126,28 @@ function finalize(deb) {
     const docs = `usr/share/doc/${PKG_NAME}`
     for (const stale of ['changelog.gz', 'changelog.Debian.gz', 'LICENSE']) { const file = path.join(root, docs, stale); if (fs.existsSync(file)) fs.unlinkSync(file) }
     const changelog = meta.renderDebianChangelog(history, PKG_NAME, `${pkg.author.name} <${pkg.author.email}>`); verifyChangelog(changelog, pkg.version)
-    installFile(root, `${docs}/${changelogFileName(pkg.version)}`, gzipDeterministic(changelog)); installFile(root, `${docs}/copyright`, buildCopyright(pkg))
-    const icon = path.join(meta.paths.repoRoot, 'build', 'icon.png'); if (fs.existsSync(icon)) installFile(root, `usr/share/pixmaps/${PKG_NAME}.png`, fs.readFileSync(icon))
+    installFile(root, `${docs}/${changelogFileName(pkg.version)}`, gzipDeterministic(changelog)); installFile(root, `${docs}/copyright`, buildCopyright(pkg)); installFile(root, `${docs}/LICENSE`, fs.readFileSync(path.join(meta.paths.repoRoot, 'LICENSE')))
+    const icon = path.join(meta.paths.repoRoot, 'build', 'icon.png'); if (fs.existsSync(icon)) {
+      installFile(root, `usr/share/pixmaps/${PKG_NAME}.png`, fs.readFileSync(icon))
+      installFile(root, 'usr/share/pixmaps/glaia-desktop.png', fs.readFileSync(icon))
+    }
     installFile(root, `etc/xdg/autostart/${PKG_NAME}.desktop`, buildAutostartEntry(pkg))
+    // Debian alternatives belong in prerm, before installed files disappear.
+    if (fs.existsSync(path.join(root, 'DEBIAN/postrm'))) fs.renameSync(path.join(root, 'DEBIAN/postrm'), path.join(root, 'DEBIAN/prerm'))
+    // Vendor distribution: keep the official Electron runtime under /opt intact.
+    // These narrowly scoped exceptions are not Debian-archive policy claims.
+    installFile(root, 'usr/share/lintian/overrides/glaia', [
+      '# Official Electron binary distribution under the vendor /opt namespace.',
+      'glaia: dir-or-file-in-opt [opt/Glaia/*]',
+      '# Upstream Chromium bundles these libraries; do not substitute ABI-incompatible host builds.',
+      'glaia: embedded-library * [opt/Glaia/glaia-desktop]',
+      '# Preserve upstream Electron binaries and their diagnostic symbols byte-for-byte.',
+      'glaia: unstripped-binary-or-object [opt/Glaia/*]',
+      '',
+    ].join('\n'))
     normalizePermissions(root); fixControl(path.join(root, 'DEBIAN', 'control'), pkg.version); writeConffiles(root); regenerateMd5sums(root)
     sh('md5sum', ['-c', '--quiet', path.join(root, 'DEBIAN', 'md5sums')], { cwd: root }); sh('dpkg-deb', ['--build', root, deb])
-    if (hasCommand('lintian')) { const result = spawnSync('lintian', [deb], { encoding: 'utf8' }); log(`${result.stdout || ''}${result.stderr || ''}`.trim() || 'lintian: clean') }
+    if (hasCommand('lintian')) { const result = spawnSync('lintian', [deb], { encoding: 'utf8' }); log(`${result.stdout || ''}${result.stderr || ''}`.trim() || 'lintian: clean'); if (result.status !== 0 || /^(E|W): /m.test(result.stdout || '')) throw new Error('Lintian rejected the finalized DEB (see diagnostics above)') }
     log(`done: ${deb}`)
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 }

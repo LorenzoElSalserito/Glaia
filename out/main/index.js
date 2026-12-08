@@ -4,7 +4,7 @@ const path = require("path");
 const fs = require("fs");
 const zod = require("zod");
 const util = require("util");
-const version = "0.2.0";
+const version = "0.2.2";
 const packageJson = {
   version
 };
@@ -35,8 +35,8 @@ const ProviderCatalogSchema = zod.z.object({
   exportedAt: zod.z.string().datetime(),
   providers: zod.z.array(ProviderManifestSchema)
 });
-const GUI_ZOOM_FACTORS = [0.25, 0.5, 0.75, 1, 1.25, 1.5];
-const GuiZoomSchema = zod.z.union([zod.z.literal(0.25), zod.z.literal(0.5), zod.z.literal(0.75), zod.z.literal(1), zod.z.literal(1.25), zod.z.literal(1.5)]);
+const GUI_ZOOM_FACTORS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const GuiZoomSchema = zod.z.union([zod.z.literal(0.25), zod.z.literal(0.5), zod.z.literal(0.75), zod.z.literal(1), zod.z.literal(1.25), zod.z.literal(1.5), zod.z.literal(1.75), zod.z.literal(2)]);
 const AppSettingsSchema = zod.z.object({
   schemaVersion: zod.z.literal("1.0"),
   locale: zod.z.enum(["it", "en"]).default("it"),
@@ -56,6 +56,7 @@ const IpcChannels = {
   ProvidersResetSession: "providers:reset-session",
   ProvidersExport: "providers:export",
   ProvidersImport: "providers:import",
+  ProvidersReorder: "providers:reorder",
   ProviderViewOpen: "provider-view:open",
   ProviderViewClose: "provider-view:close",
   ProviderViewReload: "provider-view:reload",
@@ -71,8 +72,35 @@ const IpcChannels = {
   SettingsGet: "settings:get",
   SettingsUpdate: "settings:update",
   AppGetVersion: "app:get-version",
-  AppReportBug: "app:report-bug"
+  AppReportBug: "app:report-bug",
+  AppDonationAppeal: "app:donation-appeal",
+  AppDonate: "app:donate",
+  AppUpdateReminder: "app:update-reminder",
+  AppOpenReleases: "app:open-releases",
+  /** main → renderer: Ctrl+K pressed in the shell or in the provider view (before-input-event). */
+  QuickSwitcherToggle: "quick-switcher:toggle",
+  /** main → renderer: Ctrl+1…9, with the index (0…8) of the provider to open. */
+  ProviderShortcut: "provider:shortcut"
 };
+const DONATION_AMOUNTS = [5, 10, 25, 50];
+const monthKey$1 = zod.z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+const DonationAppealStateSchema = zod.z.object({
+  schemaVersion: zod.z.literal("1.0"),
+  /** Month of the last appeal shown (or of the first launch), `YYYY-MM`. */
+  lastMonth: monthKey$1.nullable().default(null),
+  /** Month that `openedThisMonth` refers to. */
+  openedMonth: monthKey$1.nullable().default(null),
+  openedThisMonth: zod.z.number().int().nonnegative().default(0),
+  /** Month that `openedPreviousMonth` refers to. */
+  previousMonth: monthKey$1.nullable().default(null),
+  openedPreviousMonth: zod.z.number().int().nonnegative().default(0),
+  openedTotal: zod.z.number().int().nonnegative().default(0)
+});
+const UpdateReminderStateSchema = zod.z.object({
+  schemaVersion: zod.z.literal("1.0"),
+  /** When the reminder was last shown (ISO date), or null. */
+  lastShownAt: zod.z.string().datetime().nullable().default(null)
+});
 function getGlaiaDocumentsDir() {
   return path.join(electron.app.getPath("documents"), "Glaia");
 }
@@ -84,6 +112,19 @@ function getProviderCatalogPath() {
 }
 function getLogPath() {
   return path.join(getGlaiaDocumentsDir(), "logs", "glaia.log");
+}
+function getDonationAppealPath() {
+  return path.join(getGlaiaDocumentsDir(), "donation-appeal.json");
+}
+function getUpdateReminderPath() {
+  return path.join(getGlaiaDocumentsDir(), "update-reminder.json");
+}
+function applyOrder(items, ids) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  if (ids.length !== items.length || new Set(ids).size !== ids.length || ids.some((id) => !byId.has(id))) {
+    throw new Error("The new order must list every provider exactly once");
+  }
+  return ids.map((id) => byId.get(id));
 }
 const DEFAULT_PROVIDERS_INPUT = [
   {
@@ -307,6 +348,15 @@ class ProviderRegistry {
     if (removed) await this.save();
     return removed;
   }
+  /** Saves a new order; `ids` must list every provider exactly once. */
+  async reorder(ids) {
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) {
+      throw new Error("The new order must be a list of provider ids");
+    }
+    this.providers = applyOrder(this.providers, ids);
+    await this.save();
+    return this.list();
+  }
   async importCatalog(raw) {
     const valid = this.parseProviders(raw);
     let imported = 0;
@@ -362,9 +412,12 @@ class ViewManager {
   visible = true;
   mainWindow;
   settingsManager;
-  constructor(mainWindow2, settingsManager2) {
+  /** App shortcuts that must work with the focus inside the provider page. */
+  onBeforeInput;
+  constructor(mainWindow2, settingsManager2, onBeforeInput) {
     this.mainWindow = mainWindow2;
     this.settingsManager = settingsManager2;
+    this.onBeforeInput = onBeforeInput;
     this.mainWindow.on("resize", () => this.applyBounds());
     this.mainWindow.on("closed", () => {
       this.currentView = null;
@@ -402,6 +455,19 @@ class ViewManager {
     this.applyBounds();
     void view.webContents.loadURL(provider.startUrl);
   }
+  /** Keyboard focus goes to the provider page (WCAG 2.1.1). */
+  focusProvider() {
+    if (this.currentView && this.visible) this.currentView.webContents.focus();
+  }
+  /**
+   * F6: moves keyboard focus between Glaia's interface and the provider page,
+   * so keyboard users can always leave the native view (WCAG 2.1.2).
+   */
+  toggleFocus() {
+    const wc = this.currentView?.webContents;
+    if (wc && this.visible && !wc.isFocused()) wc.focus();
+    else this.mainWindow.webContents.focus();
+  }
   setHostBounds(bounds) {
     if (!Object.values(bounds).every(Number.isFinite)) return;
     this.hostBounds = bounds;
@@ -410,6 +476,7 @@ class ViewManager {
   setVisible(visible) {
     if (this.visible === visible) return;
     this.visible = visible;
+    if (!visible && this.currentView?.webContents.isFocused()) this.mainWindow.webContents.focus();
     this.applyBounds();
   }
   closeCurrentProvider() {
@@ -491,6 +558,7 @@ class ViewManager {
   }
   attachWebContentsListeners(view, provider) {
     const wc = view.webContents;
+    wc.on("before-input-event", this.onBeforeInput);
     wc.setWindowOpenHandler((details) => {
       const url = details.url;
       const isExternalAllowed = this.matchesExternal(url, provider);
@@ -634,6 +702,17 @@ class ViewManager {
     this.applyBounds();
   }
 }
+function isPrimaryKeyDown(input) {
+  return input.type === "keyDown" && (input.control || input.meta) && !input.alt && !input.shift;
+}
+function isQuickSwitcherInput(input) {
+  return isPrimaryKeyDown(input) && input.key.toLowerCase() === "k";
+}
+function providerShortcutIndex(input) {
+  if (!isPrimaryKeyDown(input)) return null;
+  const match = /^(?:Digit|Numpad)([1-9])$/.exec(input.code);
+  return match ? Number(match[1]) - 1 : null;
+}
 const DEFAULT_SETTINGS = AppSettingsSchema.parse({
   schemaVersion: "1.0"
 });
@@ -723,6 +802,145 @@ class SettingsManager {
     );
     await fs.promises.rename(tmp, this.settingsPath);
   }
+}
+class JsonStateStore {
+  constructor(filePath, normalize, defaults) {
+    this.filePath = filePath;
+    this.normalize = normalize;
+    this.defaults = defaults;
+    this.state = defaults();
+  }
+  state;
+  queue = Promise.resolve();
+  async load() {
+    try {
+      this.state = this.normalize(JSON.parse(await fs.promises.readFile(this.filePath, "utf8")));
+    } catch {
+      this.state = this.defaults();
+    }
+  }
+  get() {
+    return this.state;
+  }
+  async update(change) {
+    this.state = change(this.state);
+    const snapshot = this.state;
+    this.queue = this.queue.catch(() => {
+    }).then(() => this.write(snapshot));
+    await this.queue;
+    return snapshot;
+  }
+  async write(state) {
+    const tmp = `${this.filePath}.tmp`;
+    await fs.promises.mkdir(path.dirname(this.filePath), { recursive: true });
+    await fs.promises.writeFile(tmp, JSON.stringify(state, null, 2), "utf8");
+    await fs.promises.rename(tmp, this.filePath);
+  }
+}
+const DONATION_URL = "https://www.paypal.com/paypalme/lorenzodemarco92";
+const DONATION_CURRENCY = "EUR";
+const UPCOMING_FEATURE = "secondAccount";
+function monthKey(date) {
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
+}
+function previousMonthKey(date) {
+  return monthKey(new Date(date.getFullYear(), date.getMonth() - 1, 1));
+}
+function defaultAppealState() {
+  return DonationAppealStateSchema.parse({ schemaVersion: "1.0" });
+}
+function normalizeAppealState(raw) {
+  const result = DonationAppealStateSchema.safeParse(raw);
+  return result.success ? result.data : defaultAppealState();
+}
+function decideAppeal(lastMonth, now) {
+  const current = monthKey(now);
+  if (lastMonth === null) return { show: false, record: current };
+  if (current > lastMonth) return { show: true, record: current };
+  return { show: false, record: null };
+}
+function countProviderOpen(state, now) {
+  const current = monthKey(now);
+  const next = { ...state };
+  if (next.openedMonth !== current) {
+    if (next.openedMonth !== null && next.openedMonth < current) {
+      next.previousMonth = next.openedMonth;
+      next.openedPreviousMonth = next.openedThisMonth;
+    }
+    next.openedMonth = current;
+    next.openedThisMonth = 0;
+  }
+  next.openedThisMonth += 1;
+  next.openedTotal += 1;
+  return next;
+}
+function openedInPreviousMonth(state, now) {
+  const previous = previousMonthKey(now);
+  if (state.openedMonth === previous) return state.openedThisMonth;
+  if (state.previousMonth === previous) return state.openedPreviousMonth;
+  return 0;
+}
+function answerAppeal(state, now, providers) {
+  const { show, record } = decideAppeal(state.lastMonth, now);
+  const info = {
+    show,
+    openedLastMonth: openedInPreviousMonth(state, now),
+    openedTotal: state.openedTotal,
+    providers,
+    upcoming: UPCOMING_FEATURE
+  };
+  return { info, next: record ? { ...state, lastMonth: record } : null };
+}
+function donationUrl(amount) {
+  if (amount === void 0 || amount === null) return DONATION_URL;
+  if (!DONATION_AMOUNTS.includes(amount)) return null;
+  return `${DONATION_URL}/${String(amount)}${DONATION_CURRENCY}`;
+}
+function appealNow(env = process.env) {
+  const override = env["GLAIA_E2E_NOW"];
+  if (override && env["GLAIA_TEST_DIR"]) {
+    const parsed = new Date(override);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return /* @__PURE__ */ new Date();
+}
+const UPDATE_INTERVAL_MONTHS = 6;
+const RELEASES_URL = "https://github.com/LorenzoElSalserito/Glaia/releases";
+function addMonths(date, months) {
+  const target = new Date(date.getTime());
+  const day = target.getDate();
+  target.setDate(1);
+  target.setMonth(target.getMonth() + months);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(day, lastDay));
+  return target;
+}
+function defaultUpdateState() {
+  return UpdateReminderStateSchema.parse({ schemaVersion: "1.0" });
+}
+function normalizeUpdateState(raw) {
+  const result = UpdateReminderStateSchema.safeParse(raw);
+  return result.success ? result.data : defaultUpdateState();
+}
+function decideUpdateReminder(builtAt, lastShownAt, now) {
+  if (Number.isNaN(builtAt.getTime())) return { show: false, record: null };
+  if (now < addMonths(builtAt, UPDATE_INTERVAL_MONTHS)) return { show: false, record: null };
+  if (lastShownAt) {
+    const last = new Date(lastShownAt);
+    if (last > now || now < addMonths(last, UPDATE_INTERVAL_MONTHS)) {
+      return { show: false, record: null };
+    }
+  }
+  return { show: true, record: now.toISOString() };
+}
+function updateChannel(platform, env, isPackaged) {
+  if (!isPackaged) return "other";
+  if (platform === "win32") return "windows";
+  if (platform === "darwin") return "macos";
+  if (platform === "linux") return env["APPIMAGE"] ? "appimage" : "linux-package";
+  return "other";
 }
 const LOG_IPC_CHANNEL = "glaia:log";
 const LEVEL_RANK = {
@@ -832,6 +1050,9 @@ const rootLogger = createLogger("glaia");
 const log = rootLogger.child("main");
 const registry = new ProviderRegistry();
 const settingsManager = new SettingsManager();
+const donationStore = new JsonStateStore(getDonationAppealPath(), normalizeAppealState, defaultAppealState);
+const updateStore = new JsonStateStore(getUpdateReminderPath(), normalizeUpdateState, defaultUpdateState);
+let donationAppealShown = false;
 let mainWindow = null;
 let splashWindow = null;
 let viewManager = null;
@@ -850,7 +1071,9 @@ const mainMessages = {
     menuCut: "Taglia",
     menuCopy: "Copia",
     menuPaste: "Incolla",
-    menuSelectAll: "Seleziona tutto"
+    menuSelectAll: "Seleziona tutto",
+    menuSwitchFocus: "Passa tra interfaccia e provider",
+    menuQuickSwitcher: "Passa a un provider…"
   },
   en: {
     exportTitle: "Export provider catalog",
@@ -864,7 +1087,9 @@ const mainMessages = {
     menuCut: "Cut",
     menuCopy: "Copy",
     menuPaste: "Paste",
-    menuSelectAll: "Select All"
+    menuSelectAll: "Select All",
+    menuSwitchFocus: "Switch between interface and provider",
+    menuQuickSwitcher: "Go to a provider…"
   }
 };
 function mainT(key) {
@@ -903,7 +1128,7 @@ function createSplashWindow() {
     if (splashWindow === splash) splashWindow = null;
   });
   const html = `<!doctype html>
-<html>
+<html lang="${settingsManager.get().locale}">
 <head>
 <meta charset="utf-8">
 <style>
@@ -915,6 +1140,7 @@ body{display:grid;place-items:center}
 .bar{width:180px;height:4px;border-radius:999px;background:#26272e;overflow:hidden}
 .bar::before{content:"";display:block;width:40%;height:100%;background:#60a5fa;border-radius:inherit;animation:load 1.1s ease-in-out infinite}
 @keyframes load{0%{transform:translateX(-100%)}100%{transform:translateX(280%)}}
+@media (prefers-reduced-motion: reduce){.bar::before{animation:none;width:100%}}
 </style>
 </head>
 <body><main class="splash" aria-label="Glaia"><img class="mark" src="${getSplashIconDataUrl()}" alt="Glaia icon" /><div class="title">Glaia</div><div class="bar"></div></main></body>
@@ -980,13 +1206,27 @@ function buildApplicationMenu() {
     { label: "Zoom +", accelerator: "CommandOrControl+Plus", click: () => {
       void stepZoom(1);
     } },
+    // Ctrl+= zooms in without Shift on US-style layouts.
+    { label: "Zoom +", accelerator: "CommandOrControl+=", visible: false, acceleratorWorksWhenHidden: true, click: () => {
+      void stepZoom(1);
+    } },
     { label: "Zoom −", accelerator: "CommandOrControl+-", click: () => {
       void stepZoom(-1);
     } },
     { type: "separator" },
+    { label: mainT("menuSwitchFocus"), accelerator: "F6", click: () => viewManager?.toggleFocus() },
+    // The key itself is handled in before-input-event (createMainWindow); the
+    // menu only shows it.
+    { label: mainT("menuQuickSwitcher"), accelerator: "CommandOrControl+K", registerAccelerator: false, click: () => toggleQuickSwitcher() },
+    { type: "separator" },
     { role: "togglefullscreen" }
   ];
   electron.Menu.setApplicationMenu(electron.Menu.buildFromTemplate(template));
+}
+function toggleQuickSwitcher() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.focus();
+  mainWindow.webContents.send(IpcChannels.QuickSwitcherToggle);
 }
 async function stepZoom(direction) {
   const index = GUI_ZOOM_FACTORS.indexOf(settingsManager.get().zoomFactor);
@@ -1052,7 +1292,19 @@ async function createWindow() {
     }
   });
   mainWindow = window;
-  viewManager = new ViewManager(window, settingsManager);
+  const onShortcut = (event, input) => {
+    if (isQuickSwitcherInput(input)) {
+      event.preventDefault();
+      toggleQuickSwitcher();
+      return;
+    }
+    const index = providerShortcutIndex(input);
+    if (index === null) return;
+    event.preventDefault();
+    window.webContents.send(IpcChannels.ProviderShortcut, index);
+  };
+  window.webContents.on("before-input-event", onShortcut);
+  viewManager = new ViewManager(window, settingsManager, onShortcut);
   const fitMonitor = () => {
     if (window.isDestroyed() || window.isFullScreen() || window.isMaximized()) return;
     const bounds = window.getBounds();
@@ -1110,6 +1362,7 @@ async function createWindow() {
       if (provider && viewManager) {
         log.info("restoring last selected provider", { id: provider.id });
         viewManager.openProvider(provider);
+        void recordProviderOpen();
       }
     }
   });
@@ -1122,8 +1375,59 @@ async function createWindow() {
     await window.loadFile(file);
   }
 }
+async function recordProviderOpen() {
+  try {
+    await donationStore.update((state) => countProviderOpen(state, appealNow()));
+  } catch (error) {
+    log.warn("donation appeal counter not saved", { error: String(error) });
+  }
+}
 function registerIpcHandlers() {
   electron.ipcMain.handle(IpcChannels.AppGetVersion, () => appVersion);
+  electron.ipcMain.handle(IpcChannels.AppUpdateReminder, async () => {
+    const { show, record } = donationAppealShown ? { show: false, record: null } : decideUpdateReminder(/* @__PURE__ */ new Date("2026-12-07T23:02:23.772Z"), updateStore.get().lastShownAt, appealNow());
+    if (record) {
+      try {
+        await updateStore.update((state) => ({ ...state, lastShownAt: record }));
+      } catch (error) {
+        log.warn("update reminder date not saved", { error: String(error) });
+      }
+    }
+    if (show) log.info("showing update reminder", { builtAt: "2026-12-07T23:02:23.772Z" });
+    return {
+      show,
+      version: appVersion,
+      builtAt: "2026-12-07T23:02:23.772Z",
+      channel: updateChannel(process.platform, process.env, electron.app.isPackaged)
+    };
+  });
+  electron.ipcMain.handle(IpcChannels.AppOpenReleases, async () => {
+    log.info("opening release page");
+    await electron.shell.openExternal(RELEASES_URL);
+    return true;
+  });
+  electron.ipcMain.handle(IpcChannels.AppDonationAppeal, async () => {
+    const { info, next } = answerAppeal(donationStore.get(), appealNow(), registry.list().length);
+    if (next) {
+      try {
+        await donationStore.update(() => next);
+      } catch (error) {
+        log.warn("donation appeal month not saved", { error: String(error) });
+      }
+    }
+    if (info.show) {
+      donationAppealShown = true;
+      log.info("showing monthly donation appeal");
+    }
+    return info;
+  });
+  electron.ipcMain.handle(IpcChannels.AppDonate, async (_event, amount) => {
+    const url = donationUrl(amount);
+    if (!url) throw new Error("amount not allowed");
+    log.info("opening donation page", { amount: amount ?? null });
+    await electron.shell.openExternal(url);
+    return true;
+  });
   electron.ipcMain.handle(IpcChannels.AppReportBug, async () => {
     const mailto = buildBugReportMailto();
     log.info("opening bug report mail");
@@ -1176,6 +1480,11 @@ function registerIpcHandlers() {
       return removed;
     }
   );
+  electron.ipcMain.handle(IpcChannels.ProvidersReorder, async (_event, ids) => {
+    const list = await registry.reorder(ids);
+    log.info("providers reordered", { count: list.length });
+    return list;
+  });
   electron.ipcMain.handle(
     IpcChannels.ProvidersResetSession,
     async (_event, providerId) => {
@@ -1232,7 +1541,9 @@ function registerIpcHandlers() {
       if (!provider || !viewManager) return false;
       log.info("open provider view", { id: providerId });
       viewManager.openProvider(provider);
+      viewManager.focusProvider();
       await settingsManager.update({ selectedProviderId: providerId });
+      void recordProviderOpen();
       return true;
     }
   );
@@ -1329,6 +1640,8 @@ electron.app.whenReady().then(async () => {
   log.info("registry loaded", { count: registry.list().length });
   await settingsManager.load();
   log.info("settings loaded", settingsManager.get());
+  await donationStore.load();
+  await updateStore.load();
   buildApplicationMenu();
   registerIpcHandlers();
   await createWindow();

@@ -3,7 +3,7 @@ const fs = require('fs')
 const path = require('path')
 const meta = require('./lib/release-meta')
 
-const required = ['out/main/index.js', 'out/preload/index.js', 'out/renderer/index.html', 'build/icon.png', 'build/icon.ico', 'build/icon.icns']
+const required = ['LICENSE', 'out/main/index.js', 'out/preload/index.js', 'out/renderer/index.html', 'build/icon.png', 'build/icon.ico', 'build/icon.icns']
 const missing = required.filter((file) => !fs.existsSync(path.join(meta.paths.repoRoot, file)))
 const pkg = meta.readJson(meta.paths.packageJson)
 const lock = meta.readJson(meta.paths.packageLock)
@@ -19,6 +19,8 @@ if (pkg.build?.executableName !== 'glaia-desktop' || pkg.build?.linux?.executabl
 if (pkg.build?.deb?.packageCategory !== 'misc' || pkg.build?.deb?.priority !== 'optional') problems.push('Debian category/priority are inconsistent')
 if (!meta.readHistory().releases.some((r) => r.version === pkg.version)) problems.push(`release-history.json has no ${pkg.version}`)
 if (!meta.readChangelog().includes(`## [${pkg.version}]`)) problems.push(`CHANGELOG.md has no ${pkg.version}`)
+if (JSON.stringify(pkg.build.linux.target) !== JSON.stringify(['deb', 'rpm', 'AppImage'])) problems.push('Linux release must contain deb, rpm and AppImage')
+if (pkg.build.linux.desktop.Icon !== 'glaia-desktop') problems.push('Linux Icon must be portable and theme-resolvable')
 if (problems.length) {
   console.error('[verify-packaging-assets] Packaging is inconsistent:')
   for (const problem of problems) console.error(`  - ${problem}`)

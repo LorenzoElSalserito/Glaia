@@ -16,3 +16,11 @@ export function getProviderCatalogPath(): string {
 export function getLogPath(): string {
   return join(getGlaiaDocumentsDir(), 'logs', 'glaia.log')
 }
+
+export function getDonationAppealPath(): string {
+  return join(getGlaiaDocumentsDir(), 'donation-appeal.json')
+}
+
+export function getUpdateReminderPath(): string {
+  return join(getGlaiaDocumentsDir(), 'update-reminder.json')
+}

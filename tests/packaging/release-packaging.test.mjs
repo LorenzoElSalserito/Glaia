@@ -61,7 +61,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const { verifyArtifact } = require('../../scripts/verify-release-artifact.cjs')
-for (const extension of ['deb', 'exe', 'dmg']) {
+for (const extension of ['deb', 'rpm', 'AppImage', 'exe', 'dmg']) {
   test(`CI resolves the actual versioned ${extension} and rejects stale/empty artifacts`, () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'glaia-artifact-'))
     try {
@@ -78,3 +78,22 @@ for (const extension of ['deb', 'exe', 'dmg']) {
     } finally { fs.rmSync(root, { recursive: true, force: true }) }
   })
 }
+
+
+test('Linux release requires all formats, stable identity and portable icon', () => {
+  const pkg = JSON.parse(fs.readFileSync(meta.paths.packageJson))
+  assert.deepEqual(pkg.build.linux.target, ['deb', 'rpm', 'AppImage'])
+  assert.equal(pkg.build.rpm.packageName, pkg.name)
+  assert.equal(pkg.build.linux.desktop.Icon, 'glaia-desktop')
+  assert.ok(pkg.build.deb.depends.includes('libc6 (>= 2.28)'))
+  assert.match(pkg.scripts.package, /build-distribution/)
+})
+
+test('packaged AGPL text exists instead of relying on an absent system file', () => {
+  const text = fs.readFileSync(path.join(meta.paths.repoRoot, 'LICENSE'), 'utf8')
+  assert.match(text, /GNU AFFERO GENERAL PUBLIC LICENSE/)
+  assert.ok(text.length > 30000)
+  const copyright = deb.buildCopyright({ author: { name: 'Test', email: 'test@example.test' } })
+  assert.match(copyright, /\/usr\/share\/doc\/glaia\/LICENSE/)
+  assert.ok(!copyright.includes('common-licenses/AGPL-3'))
+})

@@ -1,6 +1,7 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useEffect, useId, useState, useRef } from 'react'
 import { GUI_ZOOM_FACTORS, type AppSettings } from '../../shared/contracts'
 import { useT } from './i18n'
+import { useModalDialog } from './useModalDialog'
 
 interface SettingsPanelProps {
   settings: AppSettings
@@ -14,6 +15,8 @@ export function SettingsPanel({
   onChange,
 }: SettingsPanelProps): JSX.Element {
   const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const trapFocus = useModalDialog(dialogRef)
   const t = useT()
   const [local, setLocal] = useState<AppSettings>(settings)
   const [error, setError] = useState<string | null>(null)
@@ -49,13 +52,16 @@ export function SettingsPanel({
   }
 
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-    >
-      <div className="modal">
+    <div className="modal-backdrop">
+      <div
+        ref={dialogRef}
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={trapFocus}
+      >
         <h2 id={titleId}>{t('settings.title')}</h2>
 
         {error && (
@@ -66,11 +72,11 @@ export function SettingsPanel({
 
         <div className="field">
           <label htmlFor="setting-zoom">{t('settings.zoom')}</label>
-          <select id="setting-zoom" value={local.zoomFactor}
+          <select id="setting-zoom" aria-describedby="setting-zoom-hint" value={local.zoomFactor}
             onChange={(e) => apply({ zoomFactor: Number(e.target.value) as AppSettings['zoomFactor'] })}>
             {GUI_ZOOM_FACTORS.map((factor) => <option key={factor} value={factor}>{factor * 100}%</option>)}
           </select>
-          <span className="field__hint">{t('settings.zoomHint')}</span>
+          <span id="setting-zoom-hint" className="field__hint">{t('settings.zoomHint')}</span>
         </div>
 
         <div className="field">
@@ -92,6 +98,7 @@ export function SettingsPanel({
           <label htmlFor="setting-locale">{t('settings.locale')}</label>
           <select
             id="setting-locale"
+            aria-describedby="setting-locale-hint"
             value={local.locale}
             onChange={(e) =>
               apply({ locale: e.target.value as AppSettings['locale'] })
@@ -100,6 +107,7 @@ export function SettingsPanel({
             <option value="it">{t('settings.localeIt')}</option>
             <option value="en">{t('settings.localeEn')}</option>
           </select>
+          <span id="setting-locale-hint" className="field__hint">{t('settings.localeHint')}</span>
         </div>
 
         <label className="checkbox">

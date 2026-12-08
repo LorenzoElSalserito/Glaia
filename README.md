@@ -1,83 +1,84 @@
 # Glaia
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
-[![Current Version](https://img.shields.io/badge/version-0.1.1-blue.svg)](https://github.com/your-repo/glaia/releases)
-![icon.svg](src/renderer/assets/icon.svg)
-**Glaia is a desktop AI Workspace, open source and local-first, designed to unify and organize access to multiple web-based Artificial Intelligence services.**
+[![Release](https://img.shields.io/github/v/release/LorenzoElSalserito/Glaia)](https://github.com/LorenzoElSalserito/Glaia/releases)
 
-It offers a clean, persistent, and secure workspace, allowing professionals, developers, and teams to interact with their favorite AI providers without the fragmentation and distraction of a traditional browser.
+![Glaia icon](src/renderer/assets/icon.svg)
 
----
+Glaia is a desktop app that keeps the web AI services you use (ChatGPT, Claude,
+Gemini and others) in one window. Each provider runs in its own isolated
+session that survives restarts, so you log in once per provider and switch with
+one click. Glaia is open source (AGPL-3.0) and keeps everything on your computer.
 
-## What is Glaia?
+## Features
 
-Anyone who uses multiple AI services on a daily basis faces a series of recurring problems: an excessive number of browser tabs, the need to constantly log in, the loss of context, and a general lack of organization.
+- **Provider sidebar.** A built-in catalog of 18 providers. Add, edit or remove providers; open one with a click.
+- **Persistent, isolated sessions.** Each provider has its own cookie and storage
+  partition. One provider cannot read another's data.
+- **Quick switcher.** Press Ctrl+K (Cmd+K on macOS) anywhere, even inside a provider page, type part of a name and press Enter. Ctrl+1…9 opens the first nine providers directly.
+- **Your own order.** Drag providers in the sidebar, use Alt+Up/Down, or the Move buttons in the provider details.
+- **Navigation bar.** Back, forward, reload, hard reload, home and "open in browser".
+- **Per-provider reset.** Clear cookies, cache and storage for one provider only.
+- **Catalog import/export** as JSON.
+- **Zoom** from 25% to 200%, saved and applied to the interface and the providers.
+- **Light and dark themes**, Italian and English interface, reduced-motion option.
+- Linux (DEB, RPM, AppImage), Windows and macOS builds.
 
-Glaia solves this problem by providing a **dedicated desktop shell** that acts as a unified container for AI providers. Each provider runs in an isolated and persistent session, ensuring that your work, your credentials, and your preferences are maintained between restarts, safely and separated from other services.
+## Principles
 
-The goal is not to replace the browser, but to create an operational standard for focused, efficient, and manageable work with AI tools.
+- **Local-first.** Settings, catalog and logs live in `Documents/Glaia`. No account,
+  no telemetry, no Glaia server.
+- **Isolation.** Provider pages run sandboxed with `contextIsolation`; permissions
+  are denied unless a provider is granted them in its manifest.
+- **Accessibility.** The target is WCAG 2.2 level AA: keyboard navigation, visible
+  focus, readable contrast in both themes.
+- **No dark patterns.** Destructive actions are confirmed and explained.
 
-## Core Principles
+## What Glaia does not do
 
-Glaia is built on a foundation of clear principles, designed to ensure trust, transparency, and control.
+- It is not a general-purpose browser.
+- It does not scrape pages or automate provider UIs.
+- It does not bypass paywalls or provider limits.
+- It has no cloud backend or sync.
 
-*   **Open Source and Transparent**
-    Glaia's source code is released under the **AGPLv3** license, granting everyone the freedom to inspect, modify, and distribute the software. We believe that transparency is the foundation of security and reliability.
+## Support the project
 
-*   **Secure by Design**
-    We treat every web provider as a potentially untrusted environment. Glaia's architecture strictly isolates provider sessions from each other and from the operating system, preventing unauthorized access and ensuring a secure workspace.
+Glaia is free and has no ads. I build it on my own, in my spare time. If it is
+useful to you, you can donate on [PayPal](https://www.paypal.com/paypalme/lorenzodemarco92)
+or from **About → Support Glaia** inside the app.
 
-*   **Privacy and Local-First**
-    All your configurations, the provider list, and application settings are saved exclusively on your local machine. Glaia does not require a proprietary cloud and does not collect data about your usage of third-party services. The control is and remains in your hands.
+Once a month, on the first launch of a new month, Glaia shows a short donation
+message. You can close it at once with **Not now**, the close button or Esc, and
+it does not come back until the next month. It is not shown on the very first
+launch after installing. It cannot be turned off, and Glaia works the same
+whether you donate or not. Glaia never knows whether you donated.
 
-*   **Accessibility and Ethical Design**
-    Glaia's interface is designed to be accessible, aiming for compliance with **WCAG 2.2 (AA)** guidelines and European design principles. We reject "dark patterns" and are committed to providing a clear, honest, and non-manipulative user experience.
+## Updates
 
-*   **Manageability**
-    Glaia gives you full control over your workspace. You can add, edit, and organize providers, import and export your configuration, and selectively reset a single provider's session data with one click.
-
-## Main Features
-
-*   **Unified Workspace**: Access all your AI providers from a single, clean, and organized interface, with a dedicated sidebar for quick navigation.
-*   **Persistent and Isolated Sessions**: Forget repeated logins. Glaia keeps your sessions active securely and isolated for each provider.
-*   **Configurable Provider Catalog**: Customize your provider list. Add new services via a simple form, edit existing ones, and import/export your configuration in JSON format.
-*   **Secure Navigation Shell**: Essential controls like "back", "forward", "reload", and "open in external browser" are integrated into a shell that protects the user from unexpected website behaviors.
-*   **Granular Reset**: Clear cookies, cache, and storage data for a single provider without affecting the others.
-*   **Cross-Platform**: Glaia is designed to run on Windows, macOS, and Linux.
-
-## What Glaia is *Not*
-
-To clearly define expectations, it is important to emphasize what Glaia does not intend to be (at least in the MVP):
-*   It is not a "universal browser" for any website. It is optimized for compatible AI providers.
-*   It is not a tool for aggressive web scraping or DOM automation.
-*   It does not bypass paywalls or limitations imposed by third-party providers.
-*   It does not include a proprietary cloud backend or synchronization features.
-
----
+Glaia never checks for updates over the network. On Linux, packages from the
+Glaia repository update with your package manager. If the version you are
+running was built more than six months ago, Glaia shows a reminder with the
+update steps for your platform, at most once every six months. If both
+messages are due on the same launch, the donation message shows and the
+update reminder waits for the next launch.
 
 ## License
 
-Glaia is distributed under the **GNU Affero General Public License v3.0**. You can find the full text of the license in the `LICENSE` file.
+Glaia is distributed under the GNU Affero General Public License v3.0. The full
+text is in [`LICENSE`](LICENSE).
 
----
-
-## Copyright
 © Lorenzo DM - 2026
-
----
 
 ## Contributing
 
-I am open to contributions from the community! If you are interested in improving Glaia, please see my contribution guidelines (coming soon) and check out the open issues.
+Issues and pull requests are welcome on
+[GitHub](https://github.com/LorenzoElSalserito/Glaia/issues).
 
----
-
-*The true mission of Glaia is not simply to "show websites inside a window". It is to build a reliable, open source, persistent, accessible, and manageable desktop shell, capable of making the use of multiple AI services an organized, stable, and productive practice.*
 ## Risoluzioni e zoom
 
 Glaia adatta la finestra all’area utile del monitor e dispone di un layout responsive
 per schermi da 800×600 a 3840×2160 (4K). In **Impostazioni → Zoom interfaccia** sono
-disponibili 25%, 50%, 75%, 100%, 125% e 150%. La scelta viene salvata e applicata
+disponibili 25%, 50%, 75%, 100%, 125%, 150%, 175% e 200%. La scelta viene salvata e applicata
 sia alla GUI sia ai contenuti dei provider, anche dopo il riavvio. Il menu Visualizza
 e le scorciatoie Ctrl/Cmd +, − e 0 usano gli stessi livelli; 0 ripristina il 100%.
 
@@ -98,4 +99,47 @@ I test usano un profilo temporaneo e un provider HTTPS locale deterministico;
 non modificano documenti e sessioni personali. La CI verifica il nome effettivo
 `dist/glaia_v<versione>.<estensione>` prima di caricare ciascun artefatto.
 
-Rapporto di verifica e limiti: [CERTIFICATION.md](CERTIFICATION.md).
+Rapporti di verifica e limiti: vedere [Release Linux: DEB, RPM e AppImage](#release-linux-deb-rpm-e-appimage).
+
+## Release Linux: DEB, RPM e AppImage
+
+Su Linux `npm run dist` genera **tutti e tre** i file
+`dist/glaia_v<versione>.deb`, `.rpm` e `.AppImage`. Mantiene il bump automatico
+della versione; `GLAIA_NO_BUMP=1 npm run dist` ricostruisce la versione corrente.
+Il comando termina con errore se manca un formato o fallisce la certificazione.
+Commit e push non fanno parte del comando.
+
+Prerequisiti di build su Debian/Ubuntu: `fakeroot`, `rpm`, `cpio`,
+`desktop-file-utils`, `lintian`, `xvfb`, `util-linux`, `tar`, `xz-utils` e Git con
+cronologia delle release. Servono user namespace abilitati per i test isolati.
+È possibile indicare Xvfb con `GLAIA_XVFB=/percorso/Xvfb`.
+
+RPM usa una spec nativa: il vecchio FPM incluso in electron-builder 24 imposta un
+buildroot incompatibile con RPM 4.20. DEB e AppImage continuano a usare
+electron-builder; gli script verificano che i tre formati contengano lo stesso
+`app.asar`. L’icona usa il nome di tema `glaia-desktop`, valido anche nell’AppImage.
+
+La certificazione automatica controlla struttura e licenze, desktop entry,
+dipendenze ELF sull’host, installazione/upgrade/rimozione DEB e RPM in root
+isolate, GUI reale di ogni formato e migrazione da codice storico 0.1.3 e 0.2.0.
+I profili di prova contengono impostazioni, catalogo, cookie, localStorage e
+IndexedDB. Viene verificato anche il passaggio DEB → RPM → AppImage e il
+recupero dei vecchi file dalla cartella del profilo.
+
+I rapporti si trovano in `dist/certification-<versione>/`: `result.json` viene
+creato **solo al completamento di tutti i controlli**. Gli hash identificano i
+binari verificati. `npm run certify:linux` ripete i controlli sui file già creati.
+
+I test dei package manager usano database vuoti e disabilitano la risoluzione
+delle dipendenze: verificano il ciclo di installazione, non ogni distribuzione
+Fedora/Debian disponibile. Le release precedenti sono ricostruite da Git con lo
+stesso runtime Electron. Lintian viene applicato al DEB con sole eccezioni
+esplicite per `/opt` e librerie/simboli del runtime Electron originale; non si
+tratta di un pacchetto candidato all’archivio Debian. AppImage viene avviata con
+`APPIMAGE_EXTRACT_AND_RUN=1`, senza dipendere da FUSE.
+
+Per aggiornare, chiudere Glaia e installare il nuovo DEB/RPM con il package manager
+oppure sostituire l’AppImage. Conservare `Documenti/Glaia` e il profilo Glaia in
+XDG config: i pacchetti non cancellano dati e sessioni personali, neppure alla
+rimozione dell’applicazione. Non cambiare macchina, portachiavi o directory di
+profilo durante una migrazione che deve conservare le sessioni.

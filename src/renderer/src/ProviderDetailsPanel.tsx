@@ -1,6 +1,7 @@
-import React, { useEffect, useId } from 'react'
+import React, { useEffect, useId, useRef } from 'react'
 import type { ProviderManifest } from '../../shared/contracts'
 import { useT } from './i18n'
+import { useModalDialog } from './useModalDialog'
 
 interface ProviderDetailsPanelProps {
   provider: ProviderManifest
@@ -8,6 +9,11 @@ interface ProviderDetailsPanelProps {
   onEdit: () => void
   onDelete: () => void
   onResetSession: () => void
+  /** 1-based position in the catalog order. */
+  position: number
+  total: number
+  /** Moves the provider by `delta` places (-1 up, 1 down). */
+  onMove: (delta: number) => void
 }
 
 export function ProviderDetailsPanel({
@@ -16,8 +22,29 @@ export function ProviderDetailsPanel({
   onEdit,
   onDelete,
   onResetSession,
+  position,
+  total,
+  onMove,
 }: ProviderDetailsPanelProps): JSX.Element {
   const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const upRef = useRef<HTMLButtonElement>(null)
+  const downRef = useRef<HTMLButtonElement>(null)
+  /** Set when a move reaches an end and disables the button that had the focus. */
+  const handOff = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    handOff.current?.focus()
+    handOff.current = null
+  }, [position])
+
+  const move = (delta: number) => {
+    const next = position + delta
+    if (next <= 1) handOff.current = downRef.current
+    else if (next >= total) handOff.current = upRef.current
+    onMove(delta)
+  }
+  const trapFocus = useModalDialog(dialogRef)
   const t = useT()
 
   useEffect(() => {
@@ -39,13 +66,16 @@ export function ProviderDetailsPanel({
       .join(', ') || t('details.permNone')
 
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-    >
-      <div className="modal">
+    <div className="modal-backdrop">
+      <div
+        ref={dialogRef}
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={trapFocus}
+      >
         <h2 id={titleId}>{provider.name}</h2>
         <dl className="details-list">
           <dt>{t('details.identifier')}</dt>
@@ -60,6 +90,30 @@ export function ProviderDetailsPanel({
           </dd>
           <dt>{t('details.permissions')}</dt>
           <dd>{permissions}</dd>
+          <dt>{t('details.position')}</dt>
+          <dd className="details-list__position">
+            <span>{t('details.positionValue', { position, total })}</span>
+            <span className="details-list__move">
+              <button
+                ref={upRef}
+                type="button"
+                className="btn btn--small"
+                onClick={() => move(-1)}
+                disabled={position <= 1}
+              >
+                {t('details.moveUp')}
+              </button>
+              <button
+                ref={downRef}
+                type="button"
+                className="btn btn--small"
+                onClick={() => move(1)}
+                disabled={position >= total}
+              >
+                {t('details.moveDown')}
+              </button>
+            </span>
+          </dd>
           <dt>{t('details.state')}</dt>
           <dd>
             {provider.enabled ? t('details.enabled') : t('details.disabled')}

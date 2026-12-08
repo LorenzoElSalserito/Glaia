@@ -12,5 +12,8 @@ exports.default = async function (context) {
     if (result.error) throw result.error
     if (result.status !== 0) throw new Error(`deb-finalize failed for ${deb}`)
   }
-  if (fs.existsSync(meta.paths.pendingRelease)) fs.unlinkSync(meta.paths.pendingRelease)
+  const rpms = debs.map((deb) => require('./build-rpm.cjs').buildRpm(deb))
+  // Linux pending release is cleared only after runtime/migration certification.
+  if (!(context.artifactPaths || []).some((file) => /\.(deb|rpm|AppImage)$/.test(file)) && fs.existsSync(meta.paths.pendingRelease)) fs.unlinkSync(meta.paths.pendingRelease)
+  return rpms
 }

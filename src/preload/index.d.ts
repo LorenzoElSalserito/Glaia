@@ -1,8 +1,11 @@
 import type {
   AppSettings,
+  DonationAmount,
+  DonationAppealInfo,
   ProviderManifest,
   ProviderViewBounds,
   ProviderViewState,
+  UpdateReminderInfo,
 } from '../shared/contracts'
 
 export interface ImportResult {
@@ -15,6 +18,14 @@ export interface GlaiaApi {
   app: {
     getVersion: () => Promise<string>
     reportBug: () => Promise<boolean>
+    donationAppeal: () => Promise<DonationAppealInfo>
+    donate: (amount?: DonationAmount) => Promise<boolean>
+    updateReminder: () => Promise<UpdateReminderInfo>
+    openReleases: () => Promise<boolean>
+    /** Ctrl+K (Cmd+K on macOS) or the menu item: toggles the quick switcher. */
+    onQuickSwitcher: (callback: () => void) => () => void
+    /** Ctrl+1…9 (Cmd+1…9 on macOS): index 0…8 in the catalog order. */
+    onProviderShortcut: (callback: (index: number) => void) => () => void
   }
   providers: {
     list: () => Promise<ProviderManifest[]>
@@ -24,6 +35,8 @@ export interface GlaiaApi {
     resetSession: (providerId: string) => Promise<boolean>
     export: () => Promise<boolean>
     import: () => Promise<ImportResult | null>
+    /** Saves the catalog in this order; `ids` must list every provider once. */
+    reorder: (ids: string[]) => Promise<ProviderManifest[]>
   }
   providerView: {
     open: (providerId: string) => Promise<boolean>

@@ -9,6 +9,7 @@ export const IpcChannels = {
   ProvidersResetSession: 'providers:reset-session',
   ProvidersExport: 'providers:export',
   ProvidersImport: 'providers:import',
+  ProvidersReorder: 'providers:reorder',
 
   ProviderViewOpen: 'provider-view:open',
   ProviderViewClose: 'provider-view:close',
@@ -28,6 +29,14 @@ export const IpcChannels = {
 
   AppGetVersion: 'app:get-version',
   AppReportBug: 'app:report-bug',
+  AppDonationAppeal: 'app:donation-appeal',
+  AppDonate: 'app:donate',
+  AppUpdateReminder: 'app:update-reminder',
+  AppOpenReleases: 'app:open-releases',
+  /** main → renderer: Ctrl+K pressed in the shell or in the provider view (before-input-event). */
+  QuickSwitcherToggle: 'quick-switcher:toggle',
+  /** main → renderer: Ctrl+1…9, with the index (0…8) of the provider to open. */
+  ProviderShortcut: 'provider:shortcut',
 } as const
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]

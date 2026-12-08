@@ -1,5 +1,6 @@
-import React, { useEffect, useId, useState } from 'react'
+import React, { useEffect, useId, useState, useRef } from 'react'
 import { useT } from './i18n'
+import { useModalDialog } from './useModalDialog'
 
 interface AboutPanelProps {
   onClose: () => void
@@ -7,8 +8,20 @@ interface AboutPanelProps {
 
 export function AboutPanel({ onClose }: AboutPanelProps): JSX.Element {
   const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const trapFocus = useModalDialog(dialogRef)
   const t = useT()
   const [version, setVersion] = useState<string>('')
+  const [supportError, setSupportError] = useState<string | null>(null)
+
+  const support = async () => {
+    setSupportError(null)
+    try {
+      await window.glaia.app.donate()
+    } catch {
+      setSupportError(t('about.supportFailed'))
+    }
+  }
 
   useEffect(() => {
     let alive = true
@@ -34,13 +47,16 @@ export function AboutPanel({ onClose }: AboutPanelProps): JSX.Element {
   }, [onClose])
 
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-    >
-      <div className="modal">
+    <div className="modal-backdrop">
+      <div
+        ref={dialogRef}
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={trapFocus}
+      >
         <h2 id={titleId}>{t('about.title')}</h2>
         <p>
           <strong>{t('about.version')}:</strong>{' '}
@@ -60,7 +76,15 @@ export function AboutPanel({ onClose }: AboutPanelProps): JSX.Element {
           <li>{t('about.principleSecurity')}</li>
           <li>{t('about.principleTransparency')}</li>
         </ul>
+        {supportError && (
+          <div className="field__error" role="alert">
+            {supportError}
+          </div>
+        )}
         <div className="modal__actions">
+          <button type="button" className="btn" onClick={support}>
+            {t('about.support')}
+          </button>
           <button type="button" className="btn btn--primary" onClick={onClose}>
             {t('about.close')}
           </button>

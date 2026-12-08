@@ -14,9 +14,12 @@ function verifyArtifact(root, extension) {
 
 if (require.main === module) {
   try {
-    const result = verifyArtifact(path.resolve(__dirname, '..'), process.argv[2])
+    const root = path.resolve(__dirname, '..')
+    const extensions = process.argv[2] === 'linux' ? ['deb', 'rpm', 'AppImage'] : [process.argv[2]]
+    const results = extensions.map((extension) => verifyArtifact(root, extension))
+    const result = { version: results[0].version, path: results.map((item) => item.path).join('\n') }
     if (process.env.GITHUB_OUTPUT) {
-      fs.appendFileSync(process.env.GITHUB_OUTPUT, `path=${result.path}\nversion=${result.version}\n`)
+      fs.appendFileSync(process.env.GITHUB_OUTPUT, `path<<GLAIA_ARTIFACTS\n${result.path}\nGLAIA_ARTIFACTS\nversion=${result.version}\n`)
     }
     console.log(`Verified ${result.path}`)
   } catch (error) {

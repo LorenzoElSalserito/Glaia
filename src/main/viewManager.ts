@@ -46,10 +46,17 @@ export class ViewManager {
   private visible = true
   private readonly mainWindow: BrowserWindow
   private readonly settingsManager: SettingsManager
+  /** App shortcuts that must work with the focus inside the provider page. */
+  private readonly onBeforeInput: (event: Electron.Event, input: Electron.Input) => void
 
-  constructor(mainWindow: BrowserWindow, settingsManager: SettingsManager) {
+  constructor(
+    mainWindow: BrowserWindow,
+    settingsManager: SettingsManager,
+    onBeforeInput: (event: Electron.Event, input: Electron.Input) => void
+  ) {
     this.mainWindow = mainWindow
     this.settingsManager = settingsManager
+    this.onBeforeInput = onBeforeInput
     this.mainWindow.on('resize', () => this.applyBounds())
     this.mainWindow.on('closed', () => {
       this.currentView = null
@@ -101,6 +108,21 @@ export class ViewManager {
     void view.webContents.loadURL(provider.startUrl)
   }
 
+  /** Keyboard focus goes to the provider page (WCAG 2.1.1). */
+  public focusProvider(): void {
+    if (this.currentView && this.visible) this.currentView.webContents.focus()
+  }
+
+  /**
+   * F6: moves keyboard focus between Glaia's interface and the provider page,
+   * so keyboard users can always leave the native view (WCAG 2.1.2).
+   */
+  public toggleFocus(): void {
+    const wc = this.currentView?.webContents
+    if (wc && this.visible && !wc.isFocused()) wc.focus()
+    else this.mainWindow.webContents.focus()
+  }
+
   public setHostBounds(bounds: ProviderViewBounds): void {
     if (!Object.values(bounds).every(Number.isFinite)) return
     this.hostBounds = bounds
@@ -110,6 +132,8 @@ export class ViewManager {
   public setVisible(visible: boolean): void {
     if (this.visible === visible) return
     this.visible = visible
+    // A hidden view must not keep keyboard focus: dialogs open in the shell.
+    if (!visible && this.currentView?.webContents.isFocused()) this.mainWindow.webContents.focus()
     this.applyBounds()
   }
 
@@ -210,6 +234,8 @@ export class ViewManager {
     provider: ProviderManifest
   ): void {
     const wc = view.webContents
+
+    wc.on('before-input-event', this.onBeforeInput)
 
     wc.setWindowOpenHandler((details) => {
       const url = details.url

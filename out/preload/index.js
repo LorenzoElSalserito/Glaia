@@ -8,6 +8,7 @@ const IpcChannels = {
   ProvidersResetSession: "providers:reset-session",
   ProvidersExport: "providers:export",
   ProvidersImport: "providers:import",
+  ProvidersReorder: "providers:reorder",
   ProviderViewOpen: "provider-view:open",
   ProviderViewClose: "provider-view:close",
   ProviderViewReload: "provider-view:reload",
@@ -23,7 +24,15 @@ const IpcChannels = {
   SettingsGet: "settings:get",
   SettingsUpdate: "settings:update",
   AppGetVersion: "app:get-version",
-  AppReportBug: "app:report-bug"
+  AppReportBug: "app:report-bug",
+  AppDonationAppeal: "app:donation-appeal",
+  AppDonate: "app:donate",
+  AppUpdateReminder: "app:update-reminder",
+  AppOpenReleases: "app:open-releases",
+  /** main → renderer: Ctrl+K pressed in the shell or in the provider view (before-input-event). */
+  QuickSwitcherToggle: "quick-switcher:toggle",
+  /** main → renderer: Ctrl+1…9, with the index (0…8) of the provider to open. */
+  ProviderShortcut: "provider:shortcut"
 };
 const LOG_IPC_CHANNEL = "glaia:log";
 function nowIso() {
@@ -45,7 +54,25 @@ function forwardLog(level, message, data) {
 const api = {
   app: {
     getVersion: () => electron.ipcRenderer.invoke(IpcChannels.AppGetVersion),
-    reportBug: () => electron.ipcRenderer.invoke(IpcChannels.AppReportBug)
+    reportBug: () => electron.ipcRenderer.invoke(IpcChannels.AppReportBug),
+    donationAppeal: () => electron.ipcRenderer.invoke(IpcChannels.AppDonationAppeal),
+    donate: (amount) => electron.ipcRenderer.invoke(IpcChannels.AppDonate, amount),
+    updateReminder: () => electron.ipcRenderer.invoke(IpcChannels.AppUpdateReminder),
+    openReleases: () => electron.ipcRenderer.invoke(IpcChannels.AppOpenReleases),
+    onQuickSwitcher: (callback) => {
+      const handler = () => callback();
+      electron.ipcRenderer.on(IpcChannels.QuickSwitcherToggle, handler);
+      return () => {
+        electron.ipcRenderer.removeListener(IpcChannels.QuickSwitcherToggle, handler);
+      };
+    },
+    onProviderShortcut: (callback) => {
+      const handler = (_event, index) => callback(index);
+      electron.ipcRenderer.on(IpcChannels.ProviderShortcut, handler);
+      return () => {
+        electron.ipcRenderer.removeListener(IpcChannels.ProviderShortcut, handler);
+      };
+    }
   },
   providers: {
     list: () => electron.ipcRenderer.invoke(IpcChannels.ProvidersList),
@@ -54,7 +81,8 @@ const api = {
     delete: (providerId) => electron.ipcRenderer.invoke(IpcChannels.ProvidersDelete, providerId),
     resetSession: (providerId) => electron.ipcRenderer.invoke(IpcChannels.ProvidersResetSession, providerId),
     export: () => electron.ipcRenderer.invoke(IpcChannels.ProvidersExport),
-    import: () => electron.ipcRenderer.invoke(IpcChannels.ProvidersImport)
+    import: () => electron.ipcRenderer.invoke(IpcChannels.ProvidersImport),
+    reorder: (ids) => electron.ipcRenderer.invoke(IpcChannels.ProvidersReorder, ids)
   },
   providerView: {
     open: (providerId) => electron.ipcRenderer.invoke(IpcChannels.ProviderViewOpen, providerId),

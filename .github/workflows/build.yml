@@ -22,7 +22,7 @@ jobs:
           - platform: linux
             os: ubuntu-latest
             package_script: package:linux
-            artifact_ext: deb
+            artifact_ext: linux
           - platform: windows
             os: windows-latest
             package_script: package:win
@@ -38,6 +38,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v6
@@ -59,17 +61,10 @@ jobs:
 
       - name: Install Linux packaging and display tools
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y fakeroot xvfb
+        run: sudo apt-get update && sudo apt-get install -y fakeroot xvfb rpm cpio desktop-file-utils lintian
 
       - name: Build package
         run: npm run ${{ matrix.package_script }}
-
-      - name: Certify responsive GUI on Linux
-        if: runner.os == 'Linux'
-        env:
-          GLAIA_E2E_EXECUTABLE: ${{ github.workspace }}/dist/linux-unpacked/glaia-desktop
-          GLAIA_E2E_ARTIFACTS: ${{ github.workspace }}/dist/certification
-        run: xvfb-run -a -s "-screen 0 4096x2304x24" npm run test:e2e
 
       - name: Verify versioned artifact
         id: artifact
@@ -81,3 +76,11 @@ jobs:
           name: glaia-${{ matrix.platform }}-v${{ steps.artifact.outputs.version }}
           path: ${{ steps.artifact.outputs.path }}
           if-no-files-found: error
+
+      - name: Upload Linux certification
+        if: runner.os == 'Linux' && always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: glaia-linux-certification
+          path: dist/certification-*
+          if-no-files-found: warn

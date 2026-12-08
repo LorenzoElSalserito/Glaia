@@ -8,6 +8,7 @@ import {
   type ProviderManifestInput,
 } from '../shared/contracts'
 import { getProviderCatalogPath } from './appPaths'
+import { applyOrder } from '../shared/providerOrder'
 
 const DEFAULT_PROVIDERS_INPUT: ProviderManifestInput[] = [
   {
@@ -245,6 +246,16 @@ export class ProviderRegistry {
     const removed = this.providers.length !== before
     if (removed) await this.save()
     return removed
+  }
+
+  /** Saves a new order; `ids` must list every provider exactly once. */
+  public async reorder(ids: unknown): Promise<ProviderManifest[]> {
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) {
+      throw new Error('The new order must be a list of provider ids')
+    }
+    this.providers = applyOrder(this.providers, ids)
+    await this.save()
+    return this.list()
   }
 
   public async importCatalog(raw: unknown): Promise<{

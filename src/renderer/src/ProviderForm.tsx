@@ -1,11 +1,27 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import type { ProviderManifest } from '../../shared/contracts'
 import { useT } from './i18n'
+import { useModalDialog } from './useModalDialog'
 
 interface ProviderFormProps {
   initial?: ProviderManifest | null
   onClose: () => void
   onSubmit: (provider: ProviderManifest) => Promise<void>
+  /** Ids already in the catalog: a new provider cannot reuse one. */
+  existingIds: string[]
+}
+
+type Field = 'name' | 'id' | 'url' | 'partition'
+type FieldErrors = Partial<Record<Field, string>>
+const FIELD_ORDER: Field[] = ['name', 'id', 'url', 'partition']
+
+function isParsableUrl(value: string): boolean {
+  try {
+    new URL(value)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function slugify(value: string): string {
@@ -22,9 +38,12 @@ export function ProviderForm({
   initial,
   onClose,
   onSubmit,
+  existingIds,
 }: ProviderFormProps): JSX.Element {
   const isEdit = Boolean(initial)
   const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const trapFocus = useModalDialog(dialogRef, null)
   const t = useT()
 
   const [name, setName] = useState(initial?.name ?? '')
@@ -43,11 +62,43 @@ export function ProviderForm({
   )
   const [enabled, setEnabled] = useState(initial?.enabled ?? true)
   const [error, setError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
-  const firstFieldRef = useRef<HTMLInputElement>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
+  const idRef = useRef<HTMLInputElement>(null)
+  const urlRef = useRef<HTMLInputElement>(null)
+  const partitionRef = useRef<HTMLInputElement>(null)
+  const fieldRefs: Record<Field, React.RefObject<HTMLInputElement>> = {
+    name: nameRef,
+    id: idRef,
+    url: urlRef,
+    partition: partitionRef,
+  }
+
+  const clearError = (field: Field) =>
+    setFieldErrors((current) => {
+      if (!current[field]) return current
+      const next = { ...current }
+      delete next[field]
+      return next
+    })
+
+  /** Props that tie an input to its hint and, when invalid, its message (WCAG 3.3.1). */
+  const describe = (field: Field, hintId?: string) => ({
+    'aria-invalid': fieldErrors[field] ? (true as const) : undefined,
+    'aria-describedby':
+      [fieldErrors[field] ? `provider-${field}-error` : null, hintId].filter(Boolean).join(' ') || undefined,
+  })
+
+  const fieldError = (field: Field) =>
+    fieldErrors[field] ? (
+      <span id={`provider-${field}-error`} className="field__message">
+        {fieldErrors[field]}
+      </span>
+    ) : null
 
   useEffect(() => {
-    firstFieldRef.current?.focus()
+    nameRef.current?.focus()
   }, [])
 
   useEffect(() => {
@@ -68,27 +119,33 @@ export function ProviderForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
+    const finalId = isEdit ? initial!.id : id || slugify(name)
+    const finalPartition = partition.trim() || `persist:provider.${finalId}.default`
+    const url = startUrl.trim()
+
+    const errors: FieldErrors = {}
+    if (!name.trim()) errors.name = t('form.errNameRequired')
+    // The id comes from the name: with no name, the name error says it all.
+    if (!finalId && (isEdit || name.trim())) errors.id = t('form.errIdRequired')
+    else if (!isEdit && existingIds.includes(finalId)) errors.id = t('form.errIdTaken')
+    if (!url.startsWith('https://')) errors.url = t('form.errHttps')
+    else if (!isParsableUrl(url)) errors.url = t('form.errUrlInvalid')
+    if (!finalPartition.startsWith('persist:provider.')) errors.partition = t('form.errPartition')
+
+    setFieldErrors(errors)
+    const firstInvalid = FIELD_ORDER.find((field) => errors[field])
+    if (firstInvalid) {
+      fieldRefs[firstInvalid].current?.focus()
+      return
+    }
+
     setSubmitting(true)
     try {
-      const finalId = isEdit ? initial!.id : id || slugify(name)
-      const finalPartition =
-        partition.trim() || `persist:provider.${finalId}.default`
-
-      if (!finalId) {
-        throw new Error(t('form.errIdRequired'))
-      }
-      if (!startUrl.startsWith('https://')) {
-        throw new Error(t('form.errHttps'))
-      }
-      if (!finalPartition.startsWith('persist:provider.')) {
-        throw new Error(t('form.errPartition'))
-      }
-
       const provider: ProviderManifest = {
         schemaVersion: '1.0',
         id: finalId,
         name: name.trim(),
-        startUrl: startUrl.trim(),
+        startUrl: url,
         partition: finalPartition.trim(),
         allowPopups,
         allowNotifications,
@@ -109,13 +166,16 @@ export function ProviderForm({
   }
 
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-    >
-      <div className="modal">
+    <div className="modal-backdrop">
+      <div
+        ref={dialogRef}
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={trapFocus}
+      >
         <h2 id={titleId}>
           {isEdit ? t('form.editTitle') : t('form.createTitle')}
         </h2>
@@ -131,56 +191,80 @@ export function ProviderForm({
             <label htmlFor="provider-name">{t('form.name')}</label>
             <input
               id="provider-name"
-              ref={firstFieldRef}
+              ref={nameRef}
               type="text"
               required
+              {...describe('name')}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value)
+                clearError('name')
+                if (!isEdit) clearError('id')
+              }}
               placeholder={t('form.namePlaceholder')}
               autoComplete="off"
             />
+            {fieldError('name')}
           </div>
 
           <div className="field">
             <label htmlFor="provider-id">{t('form.id')}</label>
             <input
               id="provider-id"
+              ref={idRef}
+              {...describe('id', 'provider-id-hint')}
               type="text"
               required
               value={id}
-              onChange={(e) => setId(slugify(e.target.value))}
+              onChange={(e) => {
+                setId(slugify(e.target.value))
+                clearError('id')
+              }}
               disabled={isEdit}
               placeholder={t('form.idPlaceholder')}
               autoComplete="off"
             />
-            <span className="field__hint">{t('form.idHint')}</span>
+            {fieldError('id')}
+            <span id="provider-id-hint" className="field__hint">{t('form.idHint')}</span>
           </div>
 
           <div className="field">
             <label htmlFor="provider-url">{t('form.url')}</label>
             <input
               id="provider-url"
+              ref={urlRef}
+              {...describe('url')}
               type="url"
               required
               value={startUrl}
-              onChange={(e) => setStartUrl(e.target.value)}
+              onChange={(e) => {
+                setStartUrl(e.target.value)
+                clearError('url')
+              }}
               placeholder={t('form.urlPlaceholder')}
               autoComplete="off"
             />
+            {fieldError('url')}
           </div>
 
           <div className="field">
             <label htmlFor="provider-partition">{t('form.partition')}</label>
             <input
               id="provider-partition"
+              ref={partitionRef}
+              {...describe('partition', 'provider-partition-hint')}
               type="text"
               required
               value={partition}
-              onChange={(e) => setPartition(e.target.value)}
+              onChange={(e) => {
+                setPartition(e.target.value)
+                clearError('partition')
+              }}
               placeholder={t('form.partitionPlaceholder')}
               autoComplete="off"
             />
-            <span className="field__hint">{t('form.partitionHint')}</span>
+            {fieldError('partition')}
+            <span id="provider-partition-hint" className="field__hint">{t('form.partitionHint')}</span>
           </div>
 
           <fieldset className="fieldset">
