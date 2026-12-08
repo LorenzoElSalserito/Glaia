@@ -2,7 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ProviderManifest } from '../../shared/contracts'
 import { useT } from './i18n'
 import { useBackdropClose, useModalDialog } from './useModalDialog'
-import { filterProviders } from './quickSwitcher'
+import { filterProviders } from './providerFilter'
 import { shortcutLabel } from './shortcuts'
 
 interface QuickSwitcherProps {

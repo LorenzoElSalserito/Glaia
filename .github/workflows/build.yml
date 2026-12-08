@@ -61,7 +61,14 @@ jobs:
 
       - name: Install Linux packaging and display tools
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y fakeroot xvfb rpm cpio desktop-file-utils lintian
+        # The certification installs DEB/RPM in rootless namespaces (unshare --user);
+        # Ubuntu 24.04 blocks them through AppArmor unless this switch is off.
+        run: |
+          sudo apt-get update && sudo apt-get install -y fakeroot xvfb rpm cpio desktop-file-utils lintian
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare --user --map-root-user --mount --fork true
 
       - name: Build package
         run: npm run ${{ matrix.package_script }}

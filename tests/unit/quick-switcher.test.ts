@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProviderManifest } from '../../src/shared/contracts'
-import { filterProviders, normalizeQuery } from '../../src/renderer/src/quickSwitcher'
+import { filterProviders, normalizeQuery } from '../../src/renderer/src/providerFilter'
 import { isQuickSwitcherInput, type KeyInput } from '../../src/main/shortcuts'
 
 const p = (id: string, name: string) => ({ id, name }) as ProviderManifest

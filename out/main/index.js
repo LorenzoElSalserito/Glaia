@@ -1385,7 +1385,7 @@ async function recordProviderOpen() {
 function registerIpcHandlers() {
   electron.ipcMain.handle(IpcChannels.AppGetVersion, () => appVersion);
   electron.ipcMain.handle(IpcChannels.AppUpdateReminder, async () => {
-    const { show, record } = donationAppealShown ? { show: false, record: null } : decideUpdateReminder(/* @__PURE__ */ new Date("2026-12-07T23:02:23.772Z"), updateStore.get().lastShownAt, appealNow());
+    const { show, record } = donationAppealShown ? { show: false, record: null } : decideUpdateReminder(/* @__PURE__ */ new Date("2026-12-08T08:35:56.050Z"), updateStore.get().lastShownAt, appealNow());
     if (record) {
       try {
         await updateStore.update((state) => ({ ...state, lastShownAt: record }));
@@ -1393,11 +1393,11 @@ function registerIpcHandlers() {
         log.warn("update reminder date not saved", { error: String(error) });
       }
     }
-    if (show) log.info("showing update reminder", { builtAt: "2026-12-07T23:02:23.772Z" });
+    if (show) log.info("showing update reminder", { builtAt: "2026-12-08T08:35:56.050Z" });
     return {
       show,
       version: appVersion,
-      builtAt: "2026-12-07T23:02:23.772Z",
+      builtAt: "2026-12-08T08:35:56.050Z",
       channel: updateChannel(process.platform, process.env, electron.app.isPackaged)
     };
   });
