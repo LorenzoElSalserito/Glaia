@@ -17,6 +17,8 @@ import { SettingsPanel } from './SettingsPanel'
 import { ProviderForm } from './ProviderForm'
 import { AboutPanel } from './AboutPanel'
 import { ProviderDetailsPanel } from './ProviderDetailsPanel'
+import { ConfirmDialog } from './ConfirmDialog'
+import { LoadError } from './LoadError'
 import { DonationAppeal } from './DonationAppeal'
 import { UpdateReminder } from './UpdateReminder'
 import { QuickSwitcher } from './QuickSwitcher'
@@ -33,6 +35,7 @@ type Modal =
   | { kind: 'create' }
   | { kind: 'edit'; provider: ProviderManifest }
   | { kind: 'details'; provider: ProviderManifest }
+  | { kind: 'confirm'; action: 'delete' | 'reset'; provider: ProviderManifest }
   | { kind: 'appeal'; info: DonationAppealInfo }
   | { kind: 'update'; info: UpdateReminderInfo }
   | { kind: 'switcher' }
@@ -69,6 +72,8 @@ function App(): JSX.Element {
   const modalRef = useRef(modal)
   modalRef.current = modal
   const [pendingNotice, setPendingNotice] = useState<Notice | null>(null)
+  /** Provider an assistant asked to show: it waits while a dialog is open. */
+  const [requestedId, setRequestedId] = useState<string | null>(null)
 
   const locale = settings?.locale ?? 'it'
   const t = useCallback(
@@ -118,7 +123,16 @@ function App(): JSX.Element {
       const provider = providersRef.current[index]
       if (provider && modalRef.current.kind === 'none') void selectRef.current(provider)
     })
-    return () => { unsubscribe(); unsubscribeSettings(); unsubscribeSwitcher(); unsubscribeShortcut() }
+    const unsubscribeProviders = window.glaia.providers.onChanged(setProviders)
+    const unsubscribeShow = window.glaia.providers.onShow(setRequestedId)
+    return () => {
+      unsubscribe()
+      unsubscribeSettings()
+      unsubscribeSwitcher()
+      unsubscribeShortcut()
+      unsubscribeProviders()
+      unsubscribeShow()
+    }
   }, [reloadProviders, reloadSettings])
 
   // Startup notices, asked once after settings (and so the locale) are known.
@@ -173,12 +187,13 @@ function App(): JSX.Element {
     }
   }, [])
 
-  // Hide the native WebContentsView when a modal is open or no provider is
-  // active, so overlays and empty-state can render on top of Glaia's chrome.
+  // Hide the native WebContentsView when a modal is open, no provider is
+  // active or its page did not load, so that Glaia's own interface shows.
+  const loadFailed = Boolean(viewState?.lastErrorCode)
   useEffect(() => {
-    const shouldShow = activeProviderId !== null && modal.kind === 'none'
+    const shouldShow = activeProviderId !== null && modal.kind === 'none' && !loadFailed
     void window.glaia.providerView.setVisible(shouldShow)
-  }, [activeProviderId, modal.kind])
+  }, [activeProviderId, modal.kind, loadFailed])
 
   // While a dialog is open the rest of the shell is inert: no focus, no clicks,
   // hidden from screen readers (WCAG 2.4.3, 4.1.2). A layout effect, so the
@@ -250,6 +265,15 @@ function App(): JSX.Element {
   const selectRef = useRef(handleSelect)
   selectRef.current = handleSelect
 
+  useEffect(() => {
+    if (!requestedId || modal.kind !== 'none') return
+    const provider = providers.find((p) => p.id === requestedId)
+    // Just added: its row comes with the new list.
+    if (!provider) return
+    setRequestedId(null)
+    void selectRef.current(provider)
+  }, [requestedId, modal.kind, providers])
+
   // Optimistic: the sidebar moves at once, the main process saves the order.
   const saveOrder = async (next: ProviderManifest[], moved: ProviderManifest) => {
     setProviders(next)
@@ -297,28 +321,27 @@ function App(): JSX.Element {
       ?.focus()
   }, [providers])
 
-  const handleDelete = async (provider: ProviderManifest) => {
-    if (
-      !settings ||
-      !settings.confirmBeforeReset ||
-      window.confirm(t('confirm.delete', { name: provider.name }))
-    ) {
-      await window.glaia.providers.delete(provider.id)
-      if (activeProviderId === provider.id) setActiveProviderId(null)
-      await reloadProviders()
-      setStatusMessage(t('status.providerRemoved', { name: provider.name }))
-      setModal({ kind: 'none' })
-    }
+  const removeProvider = async (provider: ProviderManifest) => {
+    await window.glaia.providers.delete(provider.id)
+    if (activeProviderId === provider.id) setActiveProviderId(null)
+    await reloadProviders()
+    setStatusMessage(t('status.providerRemoved', { name: provider.name }))
+    setModal({ kind: 'none' })
   }
 
-  const handleResetSession = async (provider: ProviderManifest) => {
-    if (
-      settings?.confirmBeforeReset === false ||
-      window.confirm(t('confirm.reset', { name: provider.name }))
-    ) {
-      await window.glaia.providers.resetSession(provider.id)
-      setStatusMessage(t('status.sessionReset', { name: provider.name }))
-    }
+  const resetSession = async (provider: ProviderManifest) => {
+    await window.glaia.providers.resetSession(provider.id)
+    setStatusMessage(t('status.sessionReset', { name: provider.name }))
+    setModal({ kind: 'none' })
+  }
+
+  const runDestructive = (action: 'delete' | 'reset', provider: ProviderManifest) =>
+    action === 'delete' ? removeProvider(provider) : resetSession(provider)
+
+  /** Asks first, unless the person turned the question off. */
+  const askDestructive = (action: 'delete' | 'reset', provider: ProviderManifest) => {
+    if (settings?.confirmBeforeReset === false) void runDestructive(action, provider)
+    else setModal({ kind: 'confirm', action, provider })
   }
 
   const handleExport = async () => {
@@ -351,6 +374,8 @@ function App(): JSX.Element {
   )
 
   const closeModal = () => setModal({ kind: 'none' })
+  /** The provider as it is now: the dialog may have opened before a change. */
+  const current = (provider: ProviderManifest) => providers.find((p) => p.id === provider.id) ?? provider
 
   return (
     <I18nProvider locale={locale}>
@@ -597,19 +622,8 @@ function App(): JSX.Element {
                 <Icon path={ICONS.external} size={18} />
               </button>
             </div>
-            <span
-              className={
-                viewState?.lastErrorCode
-                  ? 'toolbar__status toolbar__status--error'
-                  : 'toolbar__status'
-              }
-              aria-live="polite"
-            >
-              {viewState?.lastErrorCode
-                ? t('toolbar.error', { code: viewState.lastErrorCode })
-                : viewState?.isLoading
-                  ? t('toolbar.loading')
-                  : ''}
+            <span className="toolbar__status" aria-live="polite">
+              {viewState?.isLoading ? t('toolbar.loading') : ''}
             </span>
             {viewState?.isLoading && (
               <div className="toolbar__progress" aria-hidden="true" />
@@ -617,6 +631,9 @@ function App(): JSX.Element {
           </div>
         )}
         <div className="webview-host" ref={webviewHostRef}>
+          {activeProvider && viewState && loadFailed && (
+            <LoadError name={activeProvider.name} state={viewState} />
+          )}
           {!activeProvider && (
             <div className="webview-host__placeholder">
               <div className="empty-state">
@@ -628,7 +645,7 @@ function App(): JSX.Element {
                 <div className="empty-state__cta">
                   <button
                     type="button"
-                    className="btn btn--primary"
+                    className="btn"
                     onClick={() => setModal({ kind: 'create' })}
                   >
                     {t('sidebar.add')}
@@ -687,7 +704,7 @@ function App(): JSX.Element {
       )}
       {modal.kind === 'edit' && (
         <ProviderForm
-          initial={modal.provider}
+          initial={current(modal.provider)}
           onClose={closeModal}
           onSubmit={handleUpdate}
           existingIds={providers.map((p) => p.id)}
@@ -695,14 +712,23 @@ function App(): JSX.Element {
       )}
       {modal.kind === 'details' && (
         <ProviderDetailsPanel
-          provider={modal.provider}
+          provider={current(modal.provider)}
           onClose={closeModal}
-          onEdit={() => setModal({ kind: 'edit', provider: modal.provider })}
-          onDelete={() => handleDelete(modal.provider)}
-          onResetSession={() => handleResetSession(modal.provider)}
+          onEdit={() => setModal({ kind: 'edit', provider: current(modal.provider) })}
+          onDelete={() => askDestructive('delete', modal.provider)}
+          onResetSession={() => askDestructive('reset', modal.provider)}
           position={providers.findIndex((p) => p.id === modal.provider.id) + 1}
           total={providers.length}
           onMove={(delta) => moveProvider(modal.provider, delta)}
+        />
+      )}
+      {modal.kind === 'confirm' && (
+        <ConfirmDialog
+          title={t(`confirm.${modal.action}Title`, { name: modal.provider.name })}
+          body={t(`confirm.${modal.action}Body`)}
+          confirmLabel={t(modal.action === 'delete' ? 'details.remove' : 'details.resetLocal')}
+          onConfirm={() => void runDestructive(modal.action, modal.provider)}
+          onCancel={() => setModal({ kind: 'details', provider: modal.provider })}
         />
       )}
 

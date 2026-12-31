@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import type { ProviderManifest } from '../../shared/contracts'
+import { NEW_PROVIDER_PERMISSIONS, defaultPartition, slugify } from '../../shared/newProvider'
 import { useT } from './i18n'
 import { useModalDialog } from './useModalDialog'
 
@@ -24,16 +25,6 @@ function isParsableUrl(value: string): boolean {
   }
 }
 
-function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64)
-}
-
 export function ProviderForm({
   initial,
   onClose,
@@ -50,17 +41,16 @@ export function ProviderForm({
   const [id, setId] = useState(initial?.id ?? '')
   const [startUrl, setStartUrl] = useState(initial?.startUrl ?? 'https://')
   const [partition, setPartition] = useState(initial?.partition ?? '')
-  const [allowPopups, setAllowPopups] = useState(initial?.allowPopups ?? false)
+  const [allowPopups, setAllowPopups] = useState(initial?.allowPopups ?? NEW_PROVIDER_PERMISSIONS.allowPopups)
   const [allowNotifications, setAllowNotifications] = useState(
-    initial?.allowNotifications ?? false
+    initial?.allowNotifications ?? NEW_PROVIDER_PERMISSIONS.allowNotifications
   )
   const [allowClipboardRead, setAllowClipboardRead] = useState(
-    initial?.allowClipboardRead ?? false
+    initial?.allowClipboardRead ?? NEW_PROVIDER_PERMISSIONS.allowClipboardRead
   )
   const [allowClipboardWrite, setAllowClipboardWrite] = useState(
-    initial?.allowClipboardWrite ?? true
+    initial?.allowClipboardWrite ?? NEW_PROVIDER_PERMISSIONS.allowClipboardWrite
   )
-  const [enabled, setEnabled] = useState(initial?.enabled ?? true)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
@@ -105,7 +95,7 @@ export function ProviderForm({
     if (isEdit) return
     const slug = slugify(name)
     setId(slug)
-    if (slug) setPartition(`persist:provider.${slug}.default`)
+    if (slug) setPartition(defaultPartition(slug))
   }, [name, isEdit])
 
   useEffect(() => {
@@ -120,7 +110,7 @@ export function ProviderForm({
     e.preventDefault()
     setError(null)
     const finalId = isEdit ? initial!.id : id || slugify(name)
-    const finalPartition = partition.trim() || `persist:provider.${finalId}.default`
+    const finalPartition = partition.trim() || defaultPartition(finalId)
     const url = startUrl.trim()
 
     const errors: FieldErrors = {}
@@ -142,6 +132,10 @@ export function ProviderForm({
     setSubmitting(true)
     try {
       const provider: ProviderManifest = {
+        // What an imported provider carries and this form does not show stays as it was.
+        userAgentMode: 'default',
+        enabled: true,
+        ...initial,
         schemaVersion: '1.0',
         id: finalId,
         name: name.trim(),
@@ -151,8 +145,6 @@ export function ProviderForm({
         allowNotifications,
         allowClipboardRead,
         allowClipboardWrite,
-        userAgentMode: 'default',
-        enabled,
       }
 
       await onSubmit(provider)
@@ -302,15 +294,6 @@ export function ProviderForm({
               {t('form.allowClipboardWrite')}
             </label>
           </fieldset>
-
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
-            />
-            {t('form.enabled')}
-          </label>
 
           <div className="modal__actions">
             <button type="button" className="btn" onClick={onClose}>

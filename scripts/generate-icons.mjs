@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Generates build/icon.png, build/icons/1080x1080.png, build/icon.ico and
-// build/icon.icns from src/renderer/assets/icon.png so electron-builder can
-// package each platform with the correct format without relying on macOS-only
-// tools.
+// Generates build/icon.png, build/icon.ico and build/icon.icns from
+// src/renderer/assets/icon.png, and copies the Linux icons to build/icons, so
+// electron-builder can package each platform with the correct format without
+// relying on macOS-only tools.
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import png2icons from 'png2icons'
@@ -23,13 +23,13 @@ if (!existsSync(sourcePng)) {
 }
 
 mkdirSync(outDir, { recursive: true })
-mkdirSync(linuxIconDir, { recursive: true })
+// Only the sizes of the hicolor theme: desktops do not look in other folders.
+rmSync(linuxIconDir, { recursive: true, force: true })
+cpSync(resolve(projectRoot, 'src/renderer/assets/linux-icons'), linuxIconDir, { recursive: true })
 
 const input = readFileSync(sourcePng)
 
-// electron-builder uses build/icons/<size>.png to install Linux hicolor icons.
 writeFileSync(resolve(outDir, 'icon.png'), input)
-writeFileSync(resolve(linuxIconDir, '1080x1080.png'), input)
 
 const ico = png2icons.createICO(input, png2icons.BILINEAR, 0, false)
 if (!ico) {
@@ -45,4 +45,4 @@ if (!icns) {
 }
 writeFileSync(resolve(outDir, 'icon.icns'), icns)
 
-console.log('[icons] wrote build/icon.png, build/icons/1080x1080.png, build/icon.ico, build/icon.icns')
+console.log('[icons] wrote build/icon.png, build/icons, build/icon.ico, build/icon.icns')

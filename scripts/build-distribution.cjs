@@ -13,13 +13,12 @@ try {
   if (linux) {
     const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).version
     for (const name of ['result.json', 'REPORT.md']) fs.rmSync(path.join(root, 'dist', `certification-${version}`, name), { force: true })
-    for (const tool of ['dpkg', 'dpkg-deb', 'dpkg-query', 'fakeroot', 'rpmbuild', 'rpm', 'rpm2cpio', 'cpio', 'desktop-file-validate', 'lintian', 'unshare', 'tar', 'ldd']) {
+    for (const tool of ['dpkg', 'dpkg-deb', 'dpkg-query', 'fakeroot', 'rpmbuild', 'rpm', 'rpm2cpio', 'cpio', 'desktop-file-validate', 'appstreamcli', 'objdump', 'lintian', 'unshare', 'tar', 'ldd']) {
       const check = spawnSync('sh', ['-c', 'command -v "$1"', 'check-tool', tool], { stdio: 'ignore' })
       if (check.status !== 0) throw new Error(`Missing Linux build/certification tool: ${tool}. See README.md.`)
     }
   }
   // RPM is generated natively from the finalized DEB by afterAllArtifactBuild.
-  // Legacy FPM in electron-builder 24 cannot build RPM with modern rpmbuild.
   execute([require.resolve('electron-builder/out/cli/cli.js'), ...(linux ? ['--linux', 'deb', 'AppImage'] : []), '--publish', 'never'])
   if (linux) execute(['scripts/certify-linux.cjs'])
 } catch (error) { console.error(error.message); process.exitCode = 1 }

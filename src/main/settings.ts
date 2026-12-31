@@ -3,13 +3,14 @@ import { dirname, join } from 'path'
 import { promises as fs } from 'fs'
 import { AppSettingsSchema, type AppSettings } from '../shared/contracts'
 import { getSettingsPath } from './appPaths'
+import { withFileLock } from './fileLock'
 
 const DEFAULT_SETTINGS: AppSettings = AppSettingsSchema.parse({
   schemaVersion: '1.0',
 })
 
 export class SettingsManager {
-  private saveQueue: Promise<void> = Promise.resolve()
+  private queue: Promise<unknown> = Promise.resolve()
   private readonly settingsPath: string
   private currentSettings: AppSettings = DEFAULT_SETTINGS
 
@@ -84,14 +85,43 @@ export class SettingsManager {
       throw new Error(`Invalid settings patch: ${result.error.message}`)
     }
     this.currentSettings = result.data
-    const saved = result.data
-    this.saveQueue = this.saveQueue.catch(() => {}).then(() => this.save())
-    await this.saveQueue
-    return saved
+    return this.enqueue(() =>
+      withFileLock(`${this.settingsPath}.lock`, async () => {
+        // What assistants may do is taken from disk: another open copy of Glaia may have changed it.
+        const assistantAccess = patch.assistantAccess ?? (await this.savedAccess())
+        this.currentSettings = { ...this.currentSettings, assistantAccess }
+        await this.save()
+        return this.currentSettings
+      })
+    )
+  }
+
+  /** Takes from disk what another open copy of Glaia lets assistants do; true when it changed. */
+  public refreshAccess(): Promise<boolean> {
+    return this.enqueue(async () => {
+      const assistantAccess = await this.savedAccess()
+      if (assistantAccess === this.currentSettings.assistantAccess) return false
+      this.currentSettings = { ...this.currentSettings, assistantAccess }
+      return true
+    })
+  }
+
+  private async savedAccess(): Promise<AppSettings['assistantAccess']> {
+    try {
+      return AppSettingsSchema.parse(JSON.parse(await fs.readFile(this.settingsPath, 'utf8'))).assistantAccess
+    } catch {
+      return this.currentSettings.assistantAccess
+    }
+  }
+
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work)
+    this.queue = run.catch(() => {})
+    return run
   }
 
   private async save(): Promise<void> {
-    const tmp = `${this.settingsPath}.tmp`
+    const tmp = `${this.settingsPath}.${process.pid}.tmp`
     await fs.mkdir(dirname(this.settingsPath), { recursive: true })
     await fs.writeFile(
       tmp,

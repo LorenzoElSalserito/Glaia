@@ -13,6 +13,8 @@ export const AppSettingsSchema = z.object({
   showProviderLabels: z.boolean().default(true),
   reducedMotion: z.boolean().default(false),
   confirmBeforeReset: z.boolean().default(true),
+  /** What an AI assistant on this computer may do with the catalog, through the MCP server. */
+  assistantAccess: z.enum(['off', 'read', 'write']).default('off'),
 })
 
 export type AppSettings = z.infer<typeof AppSettingsSchema>

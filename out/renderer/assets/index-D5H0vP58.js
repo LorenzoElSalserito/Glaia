@@ -10577,7 +10577,9 @@ objectType({
   compactSidebar: booleanType().default(false),
   showProviderLabels: booleanType().default(true),
   reducedMotion: booleanType().default(false),
-  confirmBeforeReset: booleanType().default(true)
+  confirmBeforeReset: booleanType().default(true),
+  /** What an AI assistant on this computer may do with the catalog, through the MCP server. */
+  assistantAccess: enumType(["off", "read", "write"]).default("off")
 });
 const DONATION_AMOUNTS = [5, 10, 25, 50];
 const SUGGESTED_DONATION_AMOUNT = 10;
@@ -10599,6 +10601,28 @@ objectType({
   /** When the reminder was last shown (ISO date), or null. */
   lastShownAt: stringType().datetime().nullable().default(null)
 });
+function shellWord(word, platform) {
+  if (/^[\w@%+=:,./-]+$/.test(word)) return word;
+  if (platform !== "win32") return `'${word.replace(/'/g, `'\\''`)}'`;
+  const path = word.replace(/\\+$/, "$&$&");
+  return /[$`]/.test(path) ? `'${path.replace(/'/g, "''")}'` : `"${path}"`;
+}
+function assistantConfig(format2, { command, args, env, platform }) {
+  if (format2 === "claude") {
+    const variables = Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
+    return ["claude", "mcp", "add", "--scope", "user", "glaia", ...variables, "--", command, ...args].map((word) => shellWord(word, platform)).join(" ");
+  }
+  if (format2 === "codex") {
+    const pairs = Object.entries(env).map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
+    return [
+      "[mcp_servers.glaia]",
+      `command = ${JSON.stringify(command)}`,
+      `args = [${args.map((arg) => JSON.stringify(arg)).join(", ")}]`,
+      `env = { ${pairs.join(", ")} }`
+    ].join("\n");
+  }
+  return JSON.stringify({ mcpServers: { glaia: { command, args, env } } }, null, 2);
+}
 const it = {
   "settings.zoom": "Zoom interfaccia",
   "settings.zoomHint": "Scala tutta l’interfaccia e i contenuti dei provider. La scelta viene salvata automaticamente.",
@@ -10634,7 +10658,6 @@ const it = {
   "toolbar.openExternal": "Apri nel browser",
   "toolbar.openExternalAria": "Apri nel browser di sistema",
   "toolbar.loading": "Caricamento…",
-  "toolbar.error": "Errore {code}",
   "settings.title": "Impostazioni",
   "settings.theme": "Tema",
   "settings.themeSystem": "Segui il sistema",
@@ -10654,6 +10677,28 @@ const it = {
   "settings.reportBugFailed": "Impossibile aprire il programma mail",
   "settings.close": "Chiudi",
   "settings.updateFailed": "Aggiornamento fallito",
+  "assistants.title": "Assistenti IA",
+  "assistants.intro": "Un assistente su questo computer, come Claude o Codex, può gestire i provider della barra laterale. Pagine, conversazioni e accessi dei provider restano sempre fuori dalla sua portata.",
+  "assistants.access": "Cosa può fare",
+  "assistants.off": "Niente",
+  "assistants.read": "Leggere il catalogo",
+  "assistants.write": "Leggere e modificare il catalogo",
+  "assistants.offHint": "Nessun assistente può collegarsi.",
+  "assistants.readHint": "Vede nome, indirizzo, nota e permessi di ogni provider.",
+  "assistants.writeHint": "Può anche aggiungere, modificare, ordinare e mostrare i provider. Non può eliminarli, né spostare un provider su un altro sito.",
+  "assistants.preparing": "Preparo la configurazione…",
+  "assistants.unavailable": "La configurazione non è disponibile. Riavvia Glaia e riprova.",
+  "assistants.app": "Assistente da collegare",
+  "assistants.format.claude": "Claude Code",
+  "assistants.format.codex": "Codex",
+  "assistants.format.json": "Claude Desktop, Gemini CLI e altri",
+  "assistants.formatHint.claude": "Incolla il comando in un terminale. Se Glaia è già collegata, prima esegui: claude mcp remove --scope user glaia",
+  "assistants.formatHint.codex": "Aggiungi queste righe in fondo a ~/.codex/config.toml. Se ci sono già, sostituiscile.",
+  "assistants.formatHint.json": "Unisci questo testo al file di configurazione dell’assistente: claude_desktop_config.json per Claude Desktop, ~/.gemini/settings.json per Gemini CLI.",
+  "assistants.config": "Configurazione da copiare",
+  "assistants.copy": "Copia",
+  "assistants.copied": "Copiata",
+  "assistants.notice": "Ciò che l’assistente legge qui arriva all’azienda che lo gestisce.",
   "about.title": "Informazioni su Glaia",
   "about.version": "Versione",
   "about.license": "Licenza",
@@ -10686,7 +10731,6 @@ const it = {
   "form.allowNotifications": "Consenti notifiche",
   "form.allowClipboardRead": "Consenti lettura appunti",
   "form.allowClipboardWrite": "Consenti scrittura appunti",
-  "form.enabled": "Provider abilitato nel catalogo",
   "form.cancel": "Annulla",
   "form.saving": "Salvataggio…",
   "form.saveChanges": "Salva modifiche",
@@ -10702,25 +10746,29 @@ const it = {
   "details.startUrl": "URL iniziale",
   "details.partition": "Partition di sessione",
   "details.permissions": "Permessi attivi",
-  "details.state": "Stato",
-  "details.enabled": "abilitato",
-  "details.disabled": "disabilitato",
   "details.permPopup": "popup",
   "details.permNotifications": "notifiche",
   "details.permClipboardRead": "lettura appunti",
   "details.permClipboardWrite": "scrittura appunti",
   "details.permNone": "nessuno",
-  "details.resetHint": "Reset cancella solo i dati locali (cookie, cache, storage) di questa partition. I dati lato provider restano del provider.",
-  "details.resetLocal": "Reset dati locali",
+  "details.resetHint": "Azzerare i dati locali cancella cookie, cache e accesso di questo provider su questo computer. Quello che è nel tuo account resta.",
+  "details.resetLocal": "Azzera dati locali",
   "details.remove": "Rimuovi dal catalogo",
   "details.edit": "Modifica",
   "details.close": "Chiudi",
-  "confirm.delete": 'Rimuovere "{name}" dal catalogo? I dati locali della partition non vengono cancellati.',
-  "confirm.reset": 'Resettare i dati locali di "{name}"? Verranno cancellati cookie, cache e storage di questa partition.',
+  "confirm.deleteTitle": "Rimuovere {name} dal catalogo?",
+  "confirm.deleteBody": "Il provider esce dalla barra laterale. Il tuo accesso resta salvato su questo computer: per cancellare anche quello, azzera prima i dati locali.",
+  "confirm.resetTitle": "Azzerare i dati locali di {name}?",
+  "confirm.resetBody": "Cookie, cache e dati salvati dal sito su questo computer vengono cancellati: dovrai accedere di nuovo. Quello che è nel tuo account resta.",
+  "loadError.title": "{name} non si è caricato",
+  "loadError.offline": "Il computer non è connesso a internet. Controlla la rete e riprova.",
+  "loadError.certificate": "Il certificato del sito non è valido, quindi Glaia non lo apre: qualcuno potrebbe leggere quello che scrivi.",
+  "loadError.other": "Il sito non ha risposto. Può essere fermo per un momento, oppure l’indirizzo del provider non è giusto.",
+  "loadError.retry": "Riprova",
   "status.providerCreated": 'Provider "{name}" creato',
   "status.providerUpdated": 'Provider "{name}" aggiornato',
   "status.providerRemoved": 'Provider "{name}" rimosso',
-  "status.sessionReset": 'Sessione di "{name}" resettata',
+  "status.sessionReset": 'Dati locali di "{name}" cancellati',
   "status.catalogExported": "Catalogo esportato",
   "status.importResult": "Importati: {imported}, aggiornati: {updated}, scartati: {skipped}",
   "status.importFailed": "Importazione fallita",
@@ -10829,7 +10877,6 @@ const en = {
   "toolbar.openExternal": "Open in browser",
   "toolbar.openExternalAria": "Open in system browser",
   "toolbar.loading": "Loading…",
-  "toolbar.error": "Error {code}",
   "settings.title": "Settings",
   "settings.theme": "Theme",
   "settings.themeSystem": "Follow system",
@@ -10849,6 +10896,28 @@ const en = {
   "settings.reportBugFailed": "Unable to open the mail app",
   "settings.close": "Close",
   "settings.updateFailed": "Update failed",
+  "assistants.title": "AI assistants",
+  "assistants.intro": "An assistant on this computer, such as Claude or Codex, can manage the providers in the sidebar. Pages, conversations and sign-ins of the providers always stay out of its reach.",
+  "assistants.access": "What it may do",
+  "assistants.off": "Nothing",
+  "assistants.read": "Read the catalog",
+  "assistants.write": "Read and change the catalog",
+  "assistants.offHint": "No assistant can connect.",
+  "assistants.readHint": "It sees the name, address, note and permissions of each provider.",
+  "assistants.writeHint": "It can also add, change, order and show providers. It cannot delete them, nor move a provider to another site.",
+  "assistants.preparing": "Preparing the configuration…",
+  "assistants.unavailable": "The configuration is not available. Restart Glaia and try again.",
+  "assistants.app": "Assistant to connect",
+  "assistants.format.claude": "Claude Code",
+  "assistants.format.codex": "Codex",
+  "assistants.format.json": "Claude Desktop, Gemini CLI and others",
+  "assistants.formatHint.claude": "Paste the command into a terminal. If Glaia is already connected, first run: claude mcp remove --scope user glaia",
+  "assistants.formatHint.codex": "Add these lines at the end of ~/.codex/config.toml. If they are already there, replace them.",
+  "assistants.formatHint.json": "Merge this text into the configuration file of the assistant: claude_desktop_config.json for Claude Desktop, ~/.gemini/settings.json for Gemini CLI.",
+  "assistants.config": "Configuration to copy",
+  "assistants.copy": "Copy",
+  "assistants.copied": "Copied",
+  "assistants.notice": "What the assistant reads here is sent to the company that runs it.",
   "about.title": "About Glaia",
   "about.version": "Version",
   "about.license": "License",
@@ -10881,7 +10950,6 @@ const en = {
   "form.allowNotifications": "Allow notifications",
   "form.allowClipboardRead": "Allow clipboard read",
   "form.allowClipboardWrite": "Allow clipboard write",
-  "form.enabled": "Provider enabled in catalog",
   "form.cancel": "Cancel",
   "form.saving": "Saving…",
   "form.saveChanges": "Save changes",
@@ -10897,25 +10965,29 @@ const en = {
   "details.startUrl": "Start URL",
   "details.partition": "Session partition",
   "details.permissions": "Active permissions",
-  "details.state": "State",
-  "details.enabled": "enabled",
-  "details.disabled": "disabled",
   "details.permPopup": "popup",
   "details.permNotifications": "notifications",
   "details.permClipboardRead": "clipboard read",
   "details.permClipboardWrite": "clipboard write",
   "details.permNone": "none",
-  "details.resetHint": "Reset only clears local data (cookies, cache, storage) for this partition. Data on the provider side stays with the provider.",
+  "details.resetHint": "Resetting the local data deletes the cookies, cache and sign-in of this provider on this computer. What is in your account stays.",
   "details.resetLocal": "Reset local data",
   "details.remove": "Remove from catalog",
   "details.edit": "Edit",
   "details.close": "Close",
-  "confirm.delete": 'Remove "{name}" from the catalog? Local partition data will not be wiped.',
-  "confirm.reset": 'Reset local data for "{name}"? Cookies, cache and storage for this partition will be cleared.',
+  "confirm.deleteTitle": "Remove {name} from the catalog?",
+  "confirm.deleteBody": "The provider leaves the sidebar. Your sign-in stays saved on this computer: to delete that too, reset the local data first.",
+  "confirm.resetTitle": "Reset the local data of {name}?",
+  "confirm.resetBody": "Cookies, cache and what the site saved on this computer are deleted: you will have to sign in again. What is in your account stays.",
+  "loadError.title": "{name} did not load",
+  "loadError.offline": "This computer is not connected to the internet. Check the network and try again.",
+  "loadError.certificate": "The certificate of the site is not valid, so Glaia does not open it: someone could read what you type.",
+  "loadError.other": "The site did not answer. It may be down for a moment, or the address of the provider may be wrong.",
+  "loadError.retry": "Try again",
   "status.providerCreated": 'Provider "{name}" created',
   "status.providerUpdated": 'Provider "{name}" updated',
   "status.providerRemoved": 'Provider "{name}" removed',
-  "status.sessionReset": 'Session for "{name}" has been reset',
+  "status.sessionReset": 'Local data of "{name}" deleted',
   "status.catalogExported": "Catalog exported",
   "status.importResult": "Imported: {imported}, updated: {updated}, skipped: {skipped}",
   "status.importFailed": "Import failed",
@@ -11022,6 +11094,81 @@ function useT() {
 }
 function useLocale() {
   return reactExports.useContext(I18nContext).locale;
+}
+const FORMATS = ["claude", "codex", "json"];
+function AssistantsSection({ access, onChange }) {
+  const t2 = useT();
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("fieldset", { className: "fieldset", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsx("legend", { children: t2("assistants.title") }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "field__hint", children: t2("assistants.intro") }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "field", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("label", { htmlFor: "setting-assistants", children: t2("assistants.access") }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        "select",
+        {
+          id: "setting-assistants",
+          "aria-describedby": "setting-assistants-hint",
+          value: access,
+          onChange: (e) => onChange(e.target.value),
+          children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "off", children: t2("assistants.off") }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "read", children: t2("assistants.read") }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "write", children: t2("assistants.write") })
+          ]
+        }
+      ),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { id: "setting-assistants-hint", className: "field__hint", children: t2(`assistants.${access}Hint`) })
+    ] }),
+    access !== "off" && /* @__PURE__ */ jsxRuntimeExports.jsx(AssistantSetup, {})
+  ] });
+}
+function AssistantSetup() {
+  const t2 = useT();
+  const [format2, setFormat] = reactExports.useState("claude");
+  const [launch, setLaunch] = reactExports.useState(void 0);
+  const [copied, setCopied] = reactExports.useState(false);
+  reactExports.useEffect(() => {
+    let active = true;
+    window.glaia.assistants.launch().then(
+      (value) => active && setLaunch(value),
+      () => active && setLaunch(null)
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+  reactExports.useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2e3);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  if (launch === void 0) return /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "field__hint", children: t2("assistants.preparing") });
+  if (launch === null) return /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "field__message", role: "alert", children: t2("assistants.unavailable") });
+  const config = assistantConfig(format2, launch);
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "field", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("label", { htmlFor: "setting-assistant-app", children: t2("assistants.app") }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx(
+        "select",
+        {
+          id: "setting-assistant-app",
+          "aria-describedby": "setting-assistant-app-hint",
+          value: format2,
+          onChange: (e) => {
+            setFormat(e.target.value);
+            setCopied(false);
+          },
+          children: FORMATS.map((value) => /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value, children: t2(`assistants.format.${value}`) }, value))
+        }
+      ),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("span", { id: "setting-assistant-app-hint", className: "field__hint", children: t2(`assistants.formatHint.${format2}`) })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("pre", { className: "config-code", tabIndex: 0, role: "region", "aria-label": t2("assistants.config"), children: config }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "config-actions", children: /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn", onClick: () => {
+      navigator.clipboard.writeText(config).then(() => setCopied(true), () => setCopied(false));
+    }, children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { "aria-live": "polite", children: copied ? t2("assistants.copied") : t2("assistants.copy") }) }) }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "field__hint", children: t2("assistants.notice") })
+  ] });
 }
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 function useModalDialog(dialogRef, initialFocus) {
@@ -11205,6 +11352,13 @@ function SettingsPanel({
           ),
           t2("settings.showLabels")
         ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          AssistantsSection,
+          {
+            access: local.assistantAccess,
+            onChange: (assistantAccess) => void apply({ assistantAccess })
+          }
+        ),
         /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "field__hint", children: t2("settings.localNote") }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "settings-action", children: [
           /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn", onClick: reportBug, children: t2("settings.reportBug") }),
@@ -11215,6 +11369,18 @@ function SettingsPanel({
     }
   ) });
 }
+function slugify(value) {
+  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").slice(0, 64).replace(/^-+|-+$/g, "");
+}
+function defaultPartition(id2) {
+  return `persist:provider.${id2}.default`;
+}
+const NEW_PROVIDER_PERMISSIONS = {
+  allowPopups: false,
+  allowNotifications: false,
+  allowClipboardRead: false,
+  allowClipboardWrite: true
+};
 const FIELD_ORDER = ["name", "id", "url", "partition"];
 function isParsableUrl(value) {
   try {
@@ -11223,9 +11389,6 @@ function isParsableUrl(value) {
   } catch {
     return false;
   }
-}
-function slugify(value) {
-  return value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
 }
 function ProviderForm({
   initial,
@@ -11242,17 +11405,16 @@ function ProviderForm({
   const [id2, setId] = reactExports.useState(initial?.id ?? "");
   const [startUrl, setStartUrl] = reactExports.useState(initial?.startUrl ?? "https://");
   const [partition, setPartition] = reactExports.useState(initial?.partition ?? "");
-  const [allowPopups, setAllowPopups] = reactExports.useState(initial?.allowPopups ?? false);
+  const [allowPopups, setAllowPopups] = reactExports.useState(initial?.allowPopups ?? NEW_PROVIDER_PERMISSIONS.allowPopups);
   const [allowNotifications, setAllowNotifications] = reactExports.useState(
-    initial?.allowNotifications ?? false
+    initial?.allowNotifications ?? NEW_PROVIDER_PERMISSIONS.allowNotifications
   );
   const [allowClipboardRead, setAllowClipboardRead] = reactExports.useState(
-    initial?.allowClipboardRead ?? false
+    initial?.allowClipboardRead ?? NEW_PROVIDER_PERMISSIONS.allowClipboardRead
   );
   const [allowClipboardWrite, setAllowClipboardWrite] = reactExports.useState(
-    initial?.allowClipboardWrite ?? true
+    initial?.allowClipboardWrite ?? NEW_PROVIDER_PERMISSIONS.allowClipboardWrite
   );
-  const [enabled, setEnabled] = reactExports.useState(initial?.enabled ?? true);
   const [error, setError] = reactExports.useState(null);
   const [fieldErrors, setFieldErrors] = reactExports.useState({});
   const [submitting, setSubmitting] = reactExports.useState(false);
@@ -11284,7 +11446,7 @@ function ProviderForm({
     if (isEdit) return;
     const slug = slugify(name);
     setId(slug);
-    if (slug) setPartition(`persist:provider.${slug}.default`);
+    if (slug) setPartition(defaultPartition(slug));
   }, [name, isEdit]);
   reactExports.useEffect(() => {
     const onKey = (e) => {
@@ -11297,7 +11459,7 @@ function ProviderForm({
     e.preventDefault();
     setError(null);
     const finalId = isEdit ? initial.id : id2 || slugify(name);
-    const finalPartition = partition.trim() || `persist:provider.${finalId}.default`;
+    const finalPartition = partition.trim() || defaultPartition(finalId);
     const url = startUrl.trim();
     const errors = {};
     if (!name.trim()) errors.name = t2("form.errNameRequired");
@@ -11315,6 +11477,10 @@ function ProviderForm({
     setSubmitting(true);
     try {
       const provider = {
+        // What an imported provider carries and this form does not show stays as it was.
+        userAgentMode: "default",
+        enabled: true,
+        ...initial,
         schemaVersion: "1.0",
         id: finalId,
         name: name.trim(),
@@ -11323,9 +11489,7 @@ function ProviderForm({
         allowPopups,
         allowNotifications,
         allowClipboardRead,
-        allowClipboardWrite,
-        userAgentMode: "default",
-        enabled
+        allowClipboardWrite
       };
       await onSubmit(provider);
       onClose();
@@ -11484,17 +11648,6 @@ function ProviderForm({
               ),
               t2("form.allowClipboardWrite")
             ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "checkbox", children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "input",
-              {
-                type: "checkbox",
-                checked: enabled,
-                onChange: (e) => setEnabled(e.target.checked)
-              }
-            ),
-            t2("form.enabled")
           ] }),
           /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "modal__actions", children: [
             /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn", onClick: onClose, children: t2("form.cancel") }),
@@ -11680,20 +11833,71 @@ function ProviderDetailsPanel({
                 }
               )
             ] })
-          ] }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("dt", { children: t2("details.state") }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("dd", { children: provider.enabled ? t2("details.enabled") : t2("details.disabled") })
+          ] })
         ] }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "field__hint", children: t2("details.resetHint") }),
         /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "modal__actions", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn", onClick: onResetSession, children: t2("details.resetLocal") }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn--danger", onClick: onDelete, children: t2("details.remove") }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn", onClick: onEdit, children: t2("details.edit") }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn--primary", onClick: onClose, children: t2("details.close") })
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "modal__actions-start", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn--danger", onClick: onDelete, children: t2("details.remove") }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn", onClick: onResetSession, children: t2("details.resetLocal") })
+          ] }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn", onClick: onClose, children: t2("details.close") }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn--primary", onClick: onEdit, children: t2("details.edit") })
         ] })
       ]
     }
   ) });
+}
+function ConfirmDialog({ title, body, confirmLabel, onConfirm, onCancel }) {
+  const t2 = useT();
+  const id2 = reactExports.useId();
+  const dialogRef = reactExports.useRef(null);
+  const cancelRef = reactExports.useRef(null);
+  const trapFocus = useModalDialog(dialogRef, cancelRef);
+  reactExports.useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "modal-backdrop", children: /* @__PURE__ */ jsxRuntimeExports.jsxs(
+    "div",
+    {
+      ref: dialogRef,
+      className: "modal modal--confirm",
+      role: "alertdialog",
+      "aria-modal": "true",
+      "aria-labelledby": `${id2}-title`,
+      "aria-describedby": `${id2}-body`,
+      tabIndex: -1,
+      onKeyDown: trapFocus,
+      children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { id: `${id2}-title`, children: title }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { id: `${id2}-body`, children: body }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "modal__actions", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { ref: cancelRef, type: "button", className: "btn", onClick: onCancel, children: t2("form.cancel") }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn--danger-solid", onClick: onConfirm, children: confirmLabel })
+        ] })
+      ]
+    }
+  ) });
+}
+const OFFLINE = "-106";
+const CERTIFICATE = /^-2\d\d$/;
+function LoadError({ name, state }) {
+  const t2 = useT();
+  const code = state.lastErrorCode ?? "";
+  const cause = code === OFFLINE ? "offline" : CERTIFICATE.test(code) ? "certificate" : "other";
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "webview-host__placeholder", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "empty-state", role: "alert", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { children: t2("loadError.title", { name }) }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: t2(`loadError.${cause}`) }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "empty-state__cta", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn btn--primary", onClick: () => window.glaia.providerView.reload(), children: t2("loadError.retry") }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", className: "btn", onClick: () => window.glaia.providerView.openExternal(), children: t2("toolbar.openExternal") })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "empty-state__detail", children: [state.lastErrorMessage, code].filter(Boolean).join(" · ") })
+  ] }) });
 }
 const ICONS = {
   close: "M6 6l12 12M18 6L6 18",
@@ -11712,7 +11916,7 @@ const ICONS = {
   hardReload: "M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7M12 9v4l2.5 1.5",
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 7.5h.01",
   settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
-  more: "M5 12h.01M12 12h.01M19 12h.01"
+  more: "M4.4 12a.6.6 0 1 0 1.2 0a.6.6 0 1 0-1.2 0M11.4 12a.6.6 0 1 0 1.2 0a.6.6 0 1 0-1.2 0M18.4 12a.6.6 0 1 0 1.2 0a.6.6 0 1 0-1.2 0"
 };
 function Icon({
   path,
@@ -12260,6 +12464,7 @@ function App() {
   const modalRef = reactExports.useRef(modal);
   modalRef.current = modal;
   const [pendingNotice, setPendingNotice] = reactExports.useState(null);
+  const [requestedId, setRequestedId] = reactExports.useState(null);
   const locale = settings?.locale ?? "it";
   const t2 = reactExports.useCallback(
     (key, vars) => translate(locale, key, vars),
@@ -12292,21 +12497,25 @@ function App() {
     });
     const unsubscribeSettings = window.glaia.settings.onChanged(setSettings);
     const unsubscribeSwitcher = window.glaia.app.onQuickSwitcher(() => {
-      setModal((current) => {
-        if (current.kind === "none") return { kind: "switcher" };
-        if (current.kind === "switcher") return { kind: "none" };
-        return current;
+      setModal((current2) => {
+        if (current2.kind === "none") return { kind: "switcher" };
+        if (current2.kind === "switcher") return { kind: "none" };
+        return current2;
       });
     });
     const unsubscribeShortcut = window.glaia.app.onProviderShortcut((index) => {
       const provider = providersRef.current[index];
       if (provider && modalRef.current.kind === "none") void selectRef.current(provider);
     });
+    const unsubscribeProviders = window.glaia.providers.onChanged(setProviders);
+    const unsubscribeShow = window.glaia.providers.onShow(setRequestedId);
     return () => {
       unsubscribe();
       unsubscribeSettings();
       unsubscribeSwitcher();
       unsubscribeShortcut();
+      unsubscribeProviders();
+      unsubscribeShow();
     };
   }, [reloadProviders, reloadSettings]);
   reactExports.useEffect(() => {
@@ -12351,10 +12560,11 @@ function App() {
       window.removeEventListener("resize", send);
     };
   }, []);
+  const loadFailed = Boolean(viewState?.lastErrorCode);
   reactExports.useEffect(() => {
-    const shouldShow = activeProviderId !== null && modal.kind === "none";
+    const shouldShow = activeProviderId !== null && modal.kind === "none" && !loadFailed;
     void window.glaia.providerView.setVisible(shouldShow);
-  }, [activeProviderId, modal.kind]);
+  }, [activeProviderId, modal.kind, loadFailed]);
   reactExports.useLayoutEffect(() => {
     const inert = modal.kind !== "none";
     for (const el2 of [sidebarRef.current, mainRef.current]) if (el2) el2.inert = inert;
@@ -12407,6 +12617,13 @@ function App() {
   };
   const selectRef = reactExports.useRef(handleSelect);
   selectRef.current = handleSelect;
+  reactExports.useEffect(() => {
+    if (!requestedId || modal.kind !== "none") return;
+    const provider = providers.find((p2) => p2.id === requestedId);
+    if (!provider) return;
+    setRequestedId(null);
+    void selectRef.current(provider);
+  }, [requestedId, modal.kind, providers]);
   const saveOrder = async (next, moved) => {
     setProviders(next);
     try {
@@ -12445,20 +12662,22 @@ function App() {
     refocusId.current = null;
     sidebarRef.current?.querySelector(`[data-provider-id="${CSS.escape(id2)}"] .provider-row__select`)?.focus();
   }, [providers]);
-  const handleDelete = async (provider) => {
-    if (!settings || !settings.confirmBeforeReset || window.confirm(t2("confirm.delete", { name: provider.name }))) {
-      await window.glaia.providers.delete(provider.id);
-      if (activeProviderId === provider.id) setActiveProviderId(null);
-      await reloadProviders();
-      setStatusMessage(t2("status.providerRemoved", { name: provider.name }));
-      setModal({ kind: "none" });
-    }
+  const removeProvider = async (provider) => {
+    await window.glaia.providers.delete(provider.id);
+    if (activeProviderId === provider.id) setActiveProviderId(null);
+    await reloadProviders();
+    setStatusMessage(t2("status.providerRemoved", { name: provider.name }));
+    setModal({ kind: "none" });
   };
-  const handleResetSession = async (provider) => {
-    if (settings?.confirmBeforeReset === false || window.confirm(t2("confirm.reset", { name: provider.name }))) {
-      await window.glaia.providers.resetSession(provider.id);
-      setStatusMessage(t2("status.sessionReset", { name: provider.name }));
-    }
+  const resetSession = async (provider) => {
+    await window.glaia.providers.resetSession(provider.id);
+    setStatusMessage(t2("status.sessionReset", { name: provider.name }));
+    setModal({ kind: "none" });
+  };
+  const runDestructive = (action, provider) => action === "delete" ? removeProvider(provider) : resetSession(provider);
+  const askDestructive = (action, provider) => {
+    if (settings?.confirmBeforeReset === false) void runDestructive(action, provider);
+    else setModal({ kind: "confirm", action, provider });
   };
   const handleExport = async () => {
     const ok2 = await window.glaia.providers.export();
@@ -12487,6 +12706,7 @@ function App() {
     [providers, activeProviderId]
   );
   const closeModal = () => setModal({ kind: "none" });
+  const current = (provider) => providers.find((p2) => p2.id === provider.id) ?? provider;
   return /* @__PURE__ */ jsxRuntimeExports.jsx(I18nProvider, { locale, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "app", children: [
     /* @__PURE__ */ jsxRuntimeExports.jsxs("aside", { ref: sidebarRef, className: "sidebar", "aria-label": t2("app.providerCatalog"), children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "sidebar__header", children: [
@@ -12749,43 +12969,39 @@ function App() {
                 }
               )
             ] }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx(
-              "span",
-              {
-                className: viewState?.lastErrorCode ? "toolbar__status toolbar__status--error" : "toolbar__status",
-                "aria-live": "polite",
-                children: viewState?.lastErrorCode ? t2("toolbar.error", { code: viewState.lastErrorCode }) : viewState?.isLoading ? t2("toolbar.loading") : ""
-              }
-            ),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("span", { className: "toolbar__status", "aria-live": "polite", children: viewState?.isLoading ? t2("toolbar.loading") : "" }),
             viewState?.isLoading && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "toolbar__progress", "aria-hidden": "true" })
           ]
         }
       ),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "webview-host", ref: webviewHostRef, children: !activeProvider && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "webview-host__placeholder", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "empty-state", children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "empty-state__badge", "aria-hidden": "true", children: "G" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { children: t2("app.welcomeTitle") }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: t2("app.welcomeBody") }),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "empty-state__cta", children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "button",
-            {
-              type: "button",
-              className: "btn btn--primary",
-              onClick: () => setModal({ kind: "create" }),
-              children: t2("sidebar.add")
-            }
-          ),
-          /* @__PURE__ */ jsxRuntimeExports.jsx(
-            "button",
-            {
-              type: "button",
-              className: "btn",
-              onClick: () => setModal({ kind: "about" }),
-              children: t2("sidebar.about")
-            }
-          )
-        ] })
-      ] }) }) })
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "webview-host", ref: webviewHostRef, children: [
+        activeProvider && viewState && loadFailed && /* @__PURE__ */ jsxRuntimeExports.jsx(LoadError, { name: activeProvider.name, state: viewState }),
+        !activeProvider && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "webview-host__placeholder", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "empty-state", children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "empty-state__badge", "aria-hidden": "true", children: "G" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { children: t2("app.welcomeTitle") }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: t2("app.welcomeBody") }),
+          /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "empty-state__cta", children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                className: "btn",
+                onClick: () => setModal({ kind: "create" }),
+                children: t2("sidebar.add")
+              }
+            ),
+            /* @__PURE__ */ jsxRuntimeExports.jsx(
+              "button",
+              {
+                type: "button",
+                className: "btn",
+                onClick: () => setModal({ kind: "about" }),
+                children: t2("sidebar.about")
+              }
+            )
+          ] })
+        ] }) })
+      ] })
     ] }),
     modal.kind === "settings" && settings && /* @__PURE__ */ jsxRuntimeExports.jsx(
       SettingsPanel,
@@ -12832,7 +13048,7 @@ function App() {
     modal.kind === "edit" && /* @__PURE__ */ jsxRuntimeExports.jsx(
       ProviderForm,
       {
-        initial: modal.provider,
+        initial: current(modal.provider),
         onClose: closeModal,
         onSubmit: handleUpdate,
         existingIds: providers.map((p2) => p2.id)
@@ -12841,14 +13057,24 @@ function App() {
     modal.kind === "details" && /* @__PURE__ */ jsxRuntimeExports.jsx(
       ProviderDetailsPanel,
       {
-        provider: modal.provider,
+        provider: current(modal.provider),
         onClose: closeModal,
-        onEdit: () => setModal({ kind: "edit", provider: modal.provider }),
-        onDelete: () => handleDelete(modal.provider),
-        onResetSession: () => handleResetSession(modal.provider),
+        onEdit: () => setModal({ kind: "edit", provider: current(modal.provider) }),
+        onDelete: () => askDestructive("delete", modal.provider),
+        onResetSession: () => askDestructive("reset", modal.provider),
         position: providers.findIndex((p2) => p2.id === modal.provider.id) + 1,
         total: providers.length,
         onMove: (delta) => moveProvider(modal.provider, delta)
+      }
+    ),
+    modal.kind === "confirm" && /* @__PURE__ */ jsxRuntimeExports.jsx(
+      ConfirmDialog,
+      {
+        title: t2(`confirm.${modal.action}Title`, { name: modal.provider.name }),
+        body: t2(`confirm.${modal.action}Body`),
+        confirmLabel: t2(modal.action === "delete" ? "details.remove" : "details.resetLocal"),
+        onConfirm: () => void runDestructive(modal.action, modal.provider),
+        onCancel: () => setModal({ kind: "details", provider: modal.provider })
       }
     ),
     /* @__PURE__ */ jsxRuntimeExports.jsx("div", { role: "status", "aria-live": "polite", className: "sr-only", children: statusMessage ?? "" })

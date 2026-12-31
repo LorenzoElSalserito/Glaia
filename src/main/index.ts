@@ -18,7 +18,16 @@ import { ProviderRegistry } from './registry'
 import { ViewManager } from './viewManager'
 import { isQuickSwitcherInput, providerShortcutIndex } from './shortcuts'
 import { SettingsManager } from './settings'
-import { getDonationAppealPath, getLogPath, getUpdateReminderPath } from './appPaths'
+import {
+  getDonationAppealPath,
+  getGlaiaDocumentsDir,
+  getLogPath,
+  getProviderCatalogPath,
+  getSettingsPath,
+  getUpdateReminderPath,
+} from './appPaths'
+import { assistantLaunch, installAssistantServer, ownAppImage } from './assistantServer'
+import { takeOpenRequest, watchDataFolder } from './dataFolder'
 import { JsonStateStore } from './jsonStateStore'
 import {
   answerAppeal,
@@ -51,7 +60,10 @@ import {
 import { LOG_IPC_CHANNEL, type LogRecord, type LogLevel } from '../shared/logger'
 
 const log = rootLogger.child('main')
-const registry = new ProviderRegistry()
+const registry = new ProviderRegistry(
+  getProviderCatalogPath(),
+  join(app.getPath('userData'), 'providers.catalog.json')
+)
 const settingsManager = new SettingsManager()
 const donationStore = new JsonStateStore(getDonationAppealPath(), normalizeAppealState, defaultAppealState)
 const updateStore = new JsonStateStore(getUpdateReminderPath(), normalizeUpdateState, defaultUpdateState)
@@ -384,8 +396,13 @@ async function createWindow(): Promise<void> {
     event.preventDefault()
   })
 
-  window.on('ready-to-show', () => {
-    log.info('shell ready-to-show')
+  // `ready-to-show` waits for the first frame, which may never come (locked screen,
+  // minimal graphical sessions): without it only the splash would stay. A loaded page is enough.
+  let revealed = false
+  const reveal = (): void => {
+    if (revealed || window.isDestroyed()) return
+    revealed = true
+    log.info('shell shown')
     window.show()
     closeSplashWindow()
     if (isDev && process.env['ELECTRON_RENDERER_URL']) {
@@ -400,7 +417,9 @@ async function createWindow(): Promise<void> {
         void recordProviderOpen()
       }
     }
-  })
+  }
+  window.on('ready-to-show', reveal)
+  window.webContents.on('did-finish-load', reveal)
 
   if (isDev && process.env['ELECTRON_RENDERER_URL']) {
     log.info('loading dev renderer', { url: process.env['ELECTRON_RENDERER_URL'] })
@@ -420,7 +439,58 @@ async function recordProviderOpen(): Promise<void> {
   }
 }
 
+const assistantServerOptions = () => ({
+  source: join(__dirname, 'mcp', 'glaia-mcp.cjs'),
+  userDataDir: app.getPath('userData'),
+  dataDir: getGlaiaDocumentsDir(),
+  execPath: process.execPath,
+  appImage: ownAppImage(process),
+})
+
+/** An assistant asked to show a provider: only with the permission to act, and a provider that exists. */
+async function showRequestedProvider(): Promise<void> {
+  const providerId = await takeOpenRequest(getGlaiaDocumentsDir())
+  await settingsManager.refreshAccess()
+  if (!providerId || settingsManager.get().assistantAccess !== 'write' || !registry.get(providerId)) return
+  log.info('provider shown for an assistant', { id: providerId })
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    // macOS keeps the app open without windows: the new one opens on the selected provider.
+    await updateSettings({ selectedProviderId: providerId })
+    await createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+  mainWindow.webContents.send(IpcChannels.ProviderShow, providerId)
+}
+
+async function followAssistants(): Promise<void> {
+  // A request left while Glaia was closed is not for this session.
+  await takeOpenRequest(getGlaiaDocumentsDir())
+  const failed = (what: string) => (error: unknown) => log.warn(what, { error: String(error) })
+  watchDataFolder({ catalog: getProviderCatalogPath(), settings: getSettingsPath() }, {
+    catalog: () => {
+      registry.refresh().then((changed) => {
+        if (!changed) return
+        viewManager?.follow(registry.list(), false)
+        mainWindow?.webContents.send(IpcChannels.ProvidersChanged, registry.list())
+      }, failed('catalog not read again'))
+    },
+    settings: () => {
+      settingsManager.refreshAccess().then((changed) => {
+        if (changed) mainWindow?.webContents.send(IpcChannels.SettingsChanged, settingsManager.get())
+      }, failed('settings not read again'))
+    },
+    openRequest: () => void showRequestedProvider().catch(failed('provider not shown')),
+    error: failed('data folder no longer followed'),
+  })
+  // After an update, assistants already connected get this version's server.
+  if (settingsManager.get().assistantAccess !== 'off') await installAssistantServer(assistantServerOptions())
+}
+
 function registerIpcHandlers(): void {
+  ipcMain.handle(IpcChannels.AssistantsLaunch, () => assistantLaunch(assistantServerOptions()))
   ipcMain.handle(IpcChannels.AppGetVersion, () => appVersion)
   ipcMain.handle(IpcChannels.AppUpdateReminder, async () => {
     // The donation appeal wins: the reminder is not recorded either, so it
@@ -440,7 +510,7 @@ function registerIpcHandlers(): void {
       show,
       version: appVersion,
       builtAt: __GLAIA_BUILD_DATE__,
-      channel: updateChannel(process.platform, process.env, app.isPackaged),
+      channel: updateChannel(process.platform, { APPIMAGE: ownAppImage(process) }, app.isPackaged),
     }
   })
   ipcMain.handle(IpcChannels.AppOpenReleases, async () => {
@@ -510,6 +580,7 @@ function registerIpcHandlers(): void {
     IpcChannels.ProvidersUpdate,
     async (_event, provider: unknown) => {
       const updated = await registry.update(provider)
+      viewManager?.follow([updated], true)
       log.info('provider updated', { id: updated.id })
       return updated
     }
@@ -579,6 +650,7 @@ function registerIpcHandlers(): void {
       const content = await fs.readFile(first, 'utf8')
       const parsed = JSON.parse(content)
       const result = await registry.importCatalog(parsed)
+      viewManager?.follow(registry.list(), true)
       log.info('catalog imported', { filePath: first, ...result })
       return result
     } catch (e) {
@@ -671,12 +743,13 @@ function registerIpcHandlers(): void {
 }
 
 function applyGlobalSecurity(): void {
+  // Glaia's own window only writes to the clipboard: the Copy button of the settings.
   session.defaultSession.setPermissionRequestHandler(
-    (_webContents, _permission, callback) => {
-      callback(false)
+    (_webContents, permission, callback) => {
+      callback(permission === 'clipboard-sanitized-write')
     }
   )
-  session.defaultSession.setPermissionCheckHandler(() => false)
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === 'clipboard-sanitized-write')
 
   app.on(
     'certificate-error',
@@ -718,6 +791,7 @@ app.whenReady().then(async () => {
   await updateStore.load()
   buildApplicationMenu()
   registerIpcHandlers()
+  await followAssistants().catch((error) => log.warn('assistants not followed', { error: String(error) }))
   await createWindow()
 
   app.on('activate', () => {

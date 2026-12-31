@@ -1,0 +1,10 @@
+{
+  "en": {
+    "summary": "Keep your AI chat sites in one window",
+    "description": "Glaia opens the AI services you use, such as ChatGPT, Claude or Gemini, from a list you put in order. Each one has its own separate session, saved on your computer. Glaia itself collects nothing and makes no network requests."
+  },
+  "it": {
+    "summary": "Tieni i siti di chat IA in una sola finestra",
+    "description": "Glaia apre i servizi di IA che usi, come ChatGPT, Claude o Gemini, da un elenco che ordini tu. Ognuno ha la sua sessione separata, salvata sul tuo computer. Glaia non raccoglie nulla e non fa richieste di rete per conto suo."
+  }
+}

@@ -3,7 +3,10 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
 const assert = require('node:assert/strict')
+const asar = require('@electron/asar')
 const { inspectLinuxArtifact, prepareBaselines, run } = require('./lib/linux-certification.cjs')
+const { certifyAssistantServer } = require('./lib/certify-assistant-server.cjs')
+const { verify } = require('./verify-linux-packages.cjs')
 const root = path.resolve(__dirname, '..')
 
 async function display() {
@@ -16,6 +19,16 @@ async function display() {
     child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`Xvfb exited: ${code}`)) })
     child.stdout.once('data', (data) => { clearTimeout(timer); resolve({ child, value: `:${String(data).trim()}` }) })
   })
+}
+/** Runs a step into its own log, and shows the end of the log when the step fails. */
+function logged(file, command, args, options) {
+  const fd = fs.openSync(file, 'w')
+  try {
+    run(command, args, { ...options, stdio: ['ignore', fd, fd] })
+  } catch (error) {
+    console.error(`[certify] ${path.basename(file)}:\n${fs.readFileSync(file, 'utf8').slice(-6000)}`)
+    throw error
+  } finally { fs.closeSync(fd) }
 }
 async function main() {
   assert.equal(process.platform, 'linux', 'Linux certification requires a Linux host')
@@ -33,34 +46,30 @@ async function main() {
     console.log(`[certify] inspecting ${ext}`)
     return inspectLinuxArtifact(root, ext, work)
   })
+  verify(targets.map((target) => target.file))
   assert.equal(new Set(targets.map((t) => t.archiveSha256)).size, 1, 'all formats ship identical application code')
   const baselines = await prepareBaselines(root, targets[0].payload, work, pkg.version)
   const manifest = { version: pkg.version, targets, baselines }
   const manifestFile = path.join(work, 'migration.json')
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2))
   console.log('[certify] native package-manager install/upgrade/remove in isolated roots')
-  const installLog = fs.openSync(path.join(report, 'installation.log'), 'w')
-  try {
-    run('unshare', ['--user', '--map-root-user', '--mount', '--fork', process.execPath, 'scripts/test-linux-install.cjs', manifestFile],
-      { cwd: root, stdio: ['ignore', installLog, installLog], timeout: 300000 })
-  } finally { fs.closeSync(installLog) }
+  logged(path.join(report, 'installation.log'), 'unshare', ['--user', '--map-root-user', '--mount', '--fork', process.execPath, 'scripts/test-linux-install.cjs', manifestFile],
+    { cwd: root, timeout: 300000 })
+  for (const target of targets) {
+    console.log(`[certify] server for AI assistants: ${target.extension}`)
+    await certifyAssistantServer(target.executable, (file) => asar.extractFile(target.archive, file), { appImage: target.extension === 'AppImage' })
+  }
   const server = await display()
   const env = { ...process.env, DISPLAY: server.value, APPIMAGE_EXTRACT_AND_RUN: '1' }
   try {
     for (const target of targets) {
       console.log(`[certify] real GUI E2E: ${target.extension}`)
-      const fd = fs.openSync(path.join(report, `${target.extension}-e2e.tap`), 'w')
-      try {
-        run(process.execPath, ['--test', 'tests/e2e/app.e2e.test.mjs'], { cwd: root,
-          env: { ...env, GLAIA_E2E_EXECUTABLE: target.executable }, stdio: ['ignore', fd, fd], timeout: 180000 })
-      } finally { fs.closeSync(fd) }
+      logged(path.join(report, `${target.extension}-e2e.tap`), process.execPath, ['--test', 'tests/e2e/app.e2e.test.mjs'],
+        { cwd: root, env: { ...env, GLAIA_E2E_EXECUTABLE: target.executable }, timeout: 180000 })
     }
     console.log('[certify] migration: previous releases -> DEB -> RPM -> AppImage')
-    const fd = fs.openSync(path.join(report, 'migration.tap'), 'w')
-    try {
-      run(process.execPath, ['--test', 'tests/e2e/migration.e2e.test.mjs'], { cwd: root,
-        env: { ...env, GLAIA_MIGRATION_MANIFEST: manifestFile }, stdio: ['ignore', fd, fd], timeout: 300000 })
-    } finally { fs.closeSync(fd) }
+    logged(path.join(report, 'migration.tap'), process.execPath, ['--test', 'tests/e2e/migration.e2e.test.mjs'],
+      { cwd: root, env: { ...env, GLAIA_MIGRATION_MANIFEST: manifestFile }, timeout: 300000 })
   } finally { server.child.kill() }
   // DEB finalization and native RPM creation happen after builder metadata.
   // Recompute hashes so published update metadata never points at stale bytes.
@@ -93,6 +102,9 @@ async function main() {
     'Conservati impostazioni, provider e partizioni, cookie, localStorage e IndexedDB, anche passando DEB → RPM → AppImage.',
     'AppImage avviata realmente con extract-and-run, senza FUSE. GUI verificata da 800×600 a 4K con tutti sei livelli zoom.',
     '',
+    'Server per gli assistenti avviato dal programma di ogni pacchetto: legge il catalogo, rifiuta le modifiche con la sola lettura, si chiude quando non è permesso.',
+    'Regole delle distribuzioni (librerie dichiarate, scheda AppStream, icone, licenza, impronte, comando dopo un aggiornamento, AppImage senza FUSE 2): `verify-linux-packages.cjs`.',
+    '',
     'Limiti: runtime su host Linux x64; package manager con dipendenze disabilitate nelle root vuote. Non è una verifica di tutti i risolutori di dipendenze Fedora/Debian.',
     'Baseline app ricostruite dal codice Git e dalle stesse versioni delle dipendenze/runtime, non scaricate come installer firmati. Fixture di installazione create per testare anche il vecchio postun RPM che elimina il launcher.',
     'Test Electron eseguiti con --no-sandbox nel laboratorio isolato. I pacchetti nativi configurano chrome-sandbox per l’installazione normale.',
@@ -109,4 +121,5 @@ async function main() {
   fs.rmSync(path.join(root, 'scripts/.release-pending.json'), { force: true })
   console.log(`[certify] PASSED: ${report}`)
 }
-main().catch((error) => { console.error(`[certify] FAILED: ${error.stack}\nSee dist/certification-<version>/ for detailed logs.`); process.exitCode = 1 })
+// Only when started as a command: it empties the report folders, which loading the file must not do.
+if (require.main === module) main().catch((error) => { console.error(`[certify] FAILED: ${error.stack}\nSee dist/certification-<version>/ for detailed logs.`); process.exitCode = 1 })

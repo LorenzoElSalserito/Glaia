@@ -64,7 +64,7 @@ jobs:
         # The certification installs DEB/RPM in rootless namespaces (unshare --user);
         # Ubuntu 24.04 blocks them through AppArmor unless this switch is off.
         run: |
-          sudo apt-get update && sudo apt-get install -y fakeroot xvfb rpm cpio desktop-file-utils lintian
+          sudo apt-get update && sudo apt-get install -y fakeroot xvfb rpm cpio desktop-file-utils appstream binutils lintian
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
@@ -72,6 +72,10 @@ jobs:
 
       - name: Build package
         run: npm run ${{ matrix.package_script }}
+
+      - name: Start the server for AI assistants from the package
+        if: runner.os != 'Linux'
+        run: node scripts/certify-unpacked-app.cjs
 
       - name: Verify versioned artifact
         id: artifact
@@ -91,3 +95,32 @@ jobs:
           name: glaia-linux-certification
           path: dist/certification-*
           if-no-files-found: warn
+
+  installed:
+    name: Install and start the deb
+    needs: build
+    # Ubuntu 24.04 lets only programs with an AppArmor profile isolate their processes.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Download the Linux packages
+        uses: actions/download-artifact@v6
+        with:
+          pattern: glaia-linux-v*
+          path: dist
+          merge-multiple: true
+
+      - name: Install, start and remove Glaia
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          xvfb-run -a node scripts/smoke-installed-deb.cjs

@@ -114,26 +114,24 @@ export function ProviderDetailsPanel({
               </button>
             </span>
           </dd>
-          <dt>{t('details.state')}</dt>
-          <dd>
-            {provider.enabled ? t('details.enabled') : t('details.disabled')}
-          </dd>
         </dl>
 
         <p className="field__hint">{t('details.resetHint')}</p>
 
         <div className="modal__actions">
-          <button type="button" className="btn" onClick={onResetSession}>
-            {t('details.resetLocal')}
-          </button>
-          <button type="button" className="btn btn--danger" onClick={onDelete}>
-            {t('details.remove')}
-          </button>
-          <button type="button" className="btn" onClick={onEdit}>
-            {t('details.edit')}
-          </button>
-          <button type="button" className="btn btn--primary" onClick={onClose}>
+          <span className="modal__actions-start">
+            <button type="button" className="btn btn--danger" onClick={onDelete}>
+              {t('details.remove')}
+            </button>
+            <button type="button" className="btn" onClick={onResetSession}>
+              {t('details.resetLocal')}
+            </button>
+          </span>
+          <button type="button" className="btn" onClick={onClose}>
             {t('details.close')}
+          </button>
+          <button type="button" className="btn btn--primary" onClick={onEdit}>
+            {t('details.edit')}
           </button>
         </div>
       </div>

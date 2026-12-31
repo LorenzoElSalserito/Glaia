@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState, useRef } from 'react'
 import { GUI_ZOOM_FACTORS, type AppSettings } from '../../shared/contracts'
+import { AssistantsSection } from './AssistantsSection'
 import { useT } from './i18n'
 import { useModalDialog } from './useModalDialog'
 
@@ -142,6 +143,11 @@ export function SettingsPanel({
           />
           {t('settings.showLabels')}
         </label>
+
+        <AssistantsSection
+          access={local.assistantAccess}
+          onChange={(assistantAccess) => void apply({ assistantAccess })}
+        />
 
         <p className="field__hint">{t('settings.localNote')}</p>
 

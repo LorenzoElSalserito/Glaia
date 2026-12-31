@@ -6,9 +6,9 @@ const path = require('path')
 const zlib = require('zlib')
 const { spawnSync } = require('child_process')
 const meta = require('./lib/release-meta')
+const { copyright } = require('./linux-files.cjs')
 
-// Debian package identity follows Glaia's npm name. The installed executable
-// intentionally remains `glaia-desktop`; these are separate concerns.
+// Package, program and command have one name; until 0.2.2 the program was `glaia-desktop`.
 const PKG_NAME = 'glaia'
 const SECTION = 'misc'
 const FIELD_ORDER = ['Package', 'Source', 'Version', 'Section', 'Priority', 'Architecture', 'Essential', 'Pre-Depends', 'Depends', 'Recommends', 'Suggests', 'Enhances', 'Breaks', 'Conflicts', 'Provides', 'Replaces', 'Installed-Size', 'Maintainer', 'Homepage', 'Description']
@@ -68,12 +68,8 @@ function fixControl(file, version) {
   if (description) set(description, normalizeDescription(fields.get(description)))
   fs.writeFileSync(file, renderControl(fields))
 }
-function buildCopyright(pkg) {
-  const holder = `${pkg.author.name} <${pkg.author.email}>`
-  return `Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\nUpstream-Name: ${PKG_NAME}\nUpstream-Contact: ${holder}\nSource: ${pkg.homepage || 'https://github.com/LorenzoElSalserito/Glaia'}\n\nFiles: *\nCopyright: 2026 ${holder}\nLicense: AGPL-3\n\nLicense: AGPL-3\n This program is free software: you can redistribute it and/or modify\n it under the terms of the GNU Affero General Public License version 3\n as published by the Free Software Foundation.\n .\n The complete license text is included in\n /usr/share/doc/glaia/LICENSE.\n`
-}
 function buildAutostartEntry(pkg) {
-  return `[Desktop Entry]\nType=Application\nName=${pkg.build.productName}\nComment=${pkg.build.linux.synopsis}\nExec=/opt/${pkg.build.productName}/${pkg.build.linux.executableName} %U\nIcon=${PKG_NAME}\nTerminal=false\nStartupWMClass=${pkg.build.linux.executableName}\nCategories=Office;\nHidden=true\nNoDisplay=true\nX-GNOME-Autostart-enabled=false\n`
+  return `[Desktop Entry]\nType=Application\nName=${pkg.build.productName}\nComment=${pkg.build.linux.synopsis}\nExec=/opt/${pkg.build.productName}/${pkg.build.linux.executableName} %U\nIcon=${pkg.build.linux.executableName}\nTerminal=false\nStartupWMClass=${pkg.build.linux.executableName}\nCategories=Office;\nHidden=true\nNoDisplay=true\nX-GNOME-Autostart-enabled=false\n`
 }
 function installFile(root, relative, content, mode = 0o644) {
   const file = path.join(root, relative); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, content); fs.chmodSync(file, mode)
@@ -126,11 +122,7 @@ function finalize(deb) {
     const docs = `usr/share/doc/${PKG_NAME}`
     for (const stale of ['changelog.gz', 'changelog.Debian.gz', 'LICENSE']) { const file = path.join(root, docs, stale); if (fs.existsSync(file)) fs.unlinkSync(file) }
     const changelog = meta.renderDebianChangelog(history, PKG_NAME, `${pkg.author.name} <${pkg.author.email}>`); verifyChangelog(changelog, pkg.version)
-    installFile(root, `${docs}/${changelogFileName(pkg.version)}`, gzipDeterministic(changelog)); installFile(root, `${docs}/copyright`, buildCopyright(pkg)); installFile(root, `${docs}/LICENSE`, fs.readFileSync(path.join(meta.paths.repoRoot, 'LICENSE')))
-    const icon = path.join(meta.paths.repoRoot, 'build', 'icon.png'); if (fs.existsSync(icon)) {
-      installFile(root, `usr/share/pixmaps/${PKG_NAME}.png`, fs.readFileSync(icon))
-      installFile(root, 'usr/share/pixmaps/glaia-desktop.png', fs.readFileSync(icon))
-    }
+    installFile(root, `${docs}/${changelogFileName(pkg.version)}`, gzipDeterministic(changelog)); installFile(root, `${docs}/copyright`, copyright(pkg))
     installFile(root, `etc/xdg/autostart/${PKG_NAME}.desktop`, buildAutostartEntry(pkg))
     // Debian alternatives belong in prerm, before installed files disappear.
     if (fs.existsSync(path.join(root, 'DEBIAN/postrm'))) fs.renameSync(path.join(root, 'DEBIAN/postrm'), path.join(root, 'DEBIAN/prerm'))
@@ -140,7 +132,7 @@ function finalize(deb) {
       '# Official Electron binary distribution under the vendor /opt namespace.',
       'glaia: dir-or-file-in-opt [opt/Glaia/*]',
       '# Upstream Chromium bundles these libraries; do not substitute ABI-incompatible host builds.',
-      'glaia: embedded-library * [opt/Glaia/glaia-desktop]',
+      'glaia: embedded-library * [opt/Glaia/glaia]',
       '# Preserve upstream Electron binaries and their diagnostic symbols byte-for-byte.',
       'glaia: unstripped-binary-or-object [opt/Glaia/*]',
       '',
@@ -152,4 +144,4 @@ function finalize(deb) {
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 }
 if (require.main === module) try { if (!process.argv[2]) throw new Error('usage: fakeroot node scripts/deb-finalize.js <package.deb>'); finalize(process.argv[2]) } catch (error) { console.error(`[deb-finalize] ${error.message}`); process.exit(1) }
-module.exports = { finalize, parseControl, renderControl, normalizeDescription, normalizePermissions, changelogFileName, buildCopyright, buildAutostartEntry, gzipDeterministic, PKG_NAME, SECTION }
+module.exports = { finalize, parseControl, renderControl, normalizeDescription, normalizePermissions, changelogFileName, buildCopyright: copyright, buildAutostartEntry, gzipDeterministic, PKG_NAME, SECTION }

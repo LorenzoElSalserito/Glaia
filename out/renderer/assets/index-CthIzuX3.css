@@ -16,6 +16,7 @@
   --accent-bg: #dbeafe;
   --accent-ring: rgba(37, 99, 235, 0.25);
   --danger: #b91c1c;
+  --on-danger: #ffffff;
   --danger-bg: #fee2e2;
   --success: #15803d;
   --focus: #b45309;
@@ -34,6 +35,13 @@
   --sidebar-width: 280px;
   --toolbar-height: 52px;
   --host-radius: 12px;
+  /* 12, 13, 14, 16, 18 and 21 px: nothing smaller. */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1rem;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.3125rem;
 }
 
 [data-theme='dark'] {
@@ -54,6 +62,7 @@
   --accent-bg: #1e3a8a;
   --accent-ring: rgba(96, 165, 250, 0.35);
   --danger: #f87171;
+  --on-danger: #0c0d10;
   --danger-bg: #450a0a;
   --success: #4ade80;
   --focus: #f59e0b;
@@ -92,14 +101,22 @@ body,
     sans-serif;
   background: var(--bg);
   color: var(--text);
-  font-size: 14px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
 
+/* Not on html: the scale counts from the browser's own 16 px. */
+body {
+  font-size: var(--text-md);
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
 button {
-  font-family: inherit;
-  font-size: inherit;
   cursor: pointer;
 }
 
@@ -205,7 +222,7 @@ button {
 }
 
 .sidebar__brand {
-  font-size: 1.3rem;
+  font-size: var(--text-xl);
   font-weight: 700;
   margin: 0;
   letter-spacing: -0.01em;
@@ -224,7 +241,7 @@ button {
 }
 
 .sidebar__section-label {
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -255,7 +272,7 @@ button {
 
 .sidebar__empty {
   color: var(--text-muted);
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   padding: 8px 4px;
   margin: 0;
 }
@@ -317,7 +334,7 @@ button {
   color: var(--text-muted);
   padding: 6px 9px;
   border-radius: var(--radius-sm);
-  font-size: 0.95rem;
+  font-size: var(--text-md);
   line-height: 1;
   transition:
     background 0.12s ease,
@@ -387,6 +404,18 @@ button {
   color: var(--danger);
 }
 
+.btn--danger-solid {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on-danger);
+}
+
+.btn--danger-solid:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 88%, var(--text));
+  border-color: var(--danger);
+  color: var(--on-danger);
+}
+
 .btn--ghost {
   background: transparent;
   border-color: transparent;
@@ -440,7 +469,7 @@ button {
   flex: 1;
   min-width: 0;
   padding: 7px 12px;
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   color: var(--text-muted);
   white-space: normal;
   overflow-wrap: anywhere;
@@ -458,14 +487,10 @@ button {
 }
 
 .toolbar__status {
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   min-width: 60px;
   text-align: right;
-}
-
-.toolbar__status--error {
-  color: var(--danger);
 }
 
 .toolbar__progress {
@@ -537,7 +562,7 @@ button {
 
 .empty-state h2 {
   margin: 0;
-  font-size: 1.5rem;
+  font-size: var(--text-2xl);
   letter-spacing: -0.01em;
 }
 
@@ -553,6 +578,10 @@ button {
   margin-top: 6px;
 }
 
+.empty-state .empty-state__detail {
+  font-size: var(--text-xs);
+}
+
 .empty-state__badge {
   display: inline-flex;
   align-items: center;
@@ -560,9 +589,9 @@ button {
   width: 56px;
   height: 56px;
   border-radius: 14px;
-  background: var(--accent-bg);
-  color: var(--accent);
-  font-size: 1.5rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-2xl);
   font-weight: 700;
 }
 
@@ -617,7 +646,7 @@ button {
 
 .modal h2 {
   margin: 0 0 16px;
-  font-size: 1.3rem;
+  font-size: var(--text-xl);
   letter-spacing: -0.01em;
 }
 
@@ -630,6 +659,23 @@ button {
   border-top: 1px solid var(--border);
 }
 
+/* What removes something stays away from the rest. */
+.modal__actions-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-right: auto;
+}
+
+.modal--confirm {
+  max-width: 460px;
+}
+
+.modal--confirm p {
+  margin: 0;
+  color: var(--text-muted);
+}
+
 /* Forms */
 .field {
   display: flex;
@@ -640,7 +686,7 @@ button {
 
 .field label {
   font-weight: 600;
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   color: var(--text);
 }
 
@@ -652,7 +698,7 @@ button {
   color: var(--text);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
   transition:
     border-color 0.12s ease,
     box-shadow 0.12s ease;
@@ -677,13 +723,13 @@ button {
 }
 
 .field__hint {
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
 
 /* Per-field validation message, tied to the input with aria-describedby. */
 .field__message {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--danger);
 }
@@ -698,7 +744,7 @@ button {
   padding: 8px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--danger);
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   margin-bottom: 14px;
 }
 
@@ -718,7 +764,10 @@ button {
   cursor: pointer;
 }
 
+/* A fieldset grows with its content by default: a long configuration would widen the dialog. */
 .fieldset {
+  min-width: 0;
+  margin-inline: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 12px 14px;
@@ -728,9 +777,38 @@ button {
 
 .fieldset legend {
   font-weight: 700;
-  padding: 0 6px;
-  font-size: 0.82rem;
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: var(--text-sm);
   color: var(--text);
+  /* Inside the filled box: a legend sits across its top edge by default. */
+  float: left;
+  width: 100%;
+}
+
+.fieldset legend + * {
+  clear: both;
+}
+
+/* A configuration to copy: long lines scroll inside the box. */
+.config-code {
+  margin: 0;
+  padding: 12px;
+  max-height: 220px;
+  overflow: auto;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.config-actions {
+  margin: 10px 0 12px;
 }
 
 .settings-action {
@@ -755,7 +833,7 @@ button {
   align-items: baseline;
   column-gap: 16px;
   row-gap: 8px;
-  font-size: 0.88rem;
+  font-size: var(--text-sm);
 }
 
 .details-list dt {
@@ -772,7 +850,7 @@ button {
   background: var(--bg-sunken);
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
 }
 
 /* Status message in the sidebar (App.tsx) */
@@ -786,7 +864,7 @@ button {
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-sm);
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
   animation: notice-in 0.2s ease;
 }
 
@@ -890,7 +968,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
 
 .btn--small {
   padding: 4px 10px;
-  font-size: 0.82rem;
+  font-size: var(--text-sm);
   min-height: 28px;
 }
 
@@ -943,7 +1021,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 1.05rem;
+  font-size: var(--text-lg);
 }
 
 .switcher__field input:focus {
@@ -956,7 +1034,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
 
 .switcher kbd {
   font: inherit;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   line-height: 1;
   padding: 3px 6px;
   border: 1px solid var(--border-strong);
@@ -1002,7 +1080,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
   border: 1px solid var(--border);
   color: var(--text-muted);
   font-weight: 600;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 
 .switcher__option--selected .switcher__initial {
@@ -1021,7 +1099,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
 
 .switcher__badge {
   flex: none;
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
 }
 
@@ -1048,7 +1126,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
   border-top: 1px solid var(--border);
   background: var(--bg-sunken);
   color: var(--text-muted);
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
 }
 
 .switcher__hint span {
@@ -1166,7 +1244,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
 
 .modal .appeal__hero h2 {
   margin: 0;
-  font-size: 1.4rem;
+  font-size: var(--text-2xl);
   line-height: 1.2;
   letter-spacing: -0.015em;
   text-wrap: balance;
@@ -1183,7 +1261,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
 
 .appeal__content .appeal__lead {
   color: var(--text);
-  font-size: 0.98rem;
+  font-size: var(--text-md);
 }
 
 .appeal__usage {
@@ -1215,7 +1293,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
   padding: 0;
   display: grid;
   gap: 8px;
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
 }
 
 .appeal__values li {
@@ -1232,7 +1310,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
   margin: 0 0 10px;
   color: var(--text);
   font-weight: 700;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 
 .appeal__amounts {
@@ -1276,14 +1354,14 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
 }
 
 .appeal__sum {
-  font-size: 1.3rem;
+  font-size: var(--text-xl);
   font-weight: 700;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
 }
 
 .appeal__impact {
-  font-size: 0.8rem;
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
 
@@ -1295,7 +1373,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
   border-radius: 999px;
   background: var(--accent);
   color: var(--on-accent);
-  font-size: 0.7rem;
+  font-size: var(--text-xs);
   font-weight: 700;
   letter-spacing: 0.02em;
 }
@@ -1312,14 +1390,14 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
 
 .appeal__content .appeal__note {
   margin: 8px 0 16px;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
 }
 
 .appeal__content .appeal__upcoming {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 
 .appeal__upcoming strong {
@@ -1361,7 +1439,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
 .appeal__footnote {
   flex: 1 1 220px;
   margin: 0;
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
   color: var(--text-muted);
 }
 
@@ -1414,7 +1492,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
   align-items: center;
   gap: 8px;
   margin: 18px 0 8px;
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
 }
 
 .update__how .appeal__icon {
@@ -1431,7 +1509,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 
 .update__safe .appeal__icon {
@@ -1455,7 +1533,7 @@ button, label, .sidebar, .empty-state { overflow-wrap: anywhere; }
 @media (max-height: 420px) {
   .appeal__mark { display: none; }
   .appeal__hero { padding: 14px 48px 12px 16px; }
-  .modal .appeal__hero h2 { font-size: 1.15rem; }
+  .modal .appeal__hero h2 { font-size: var(--text-lg); }
   .appeal__footer { padding: 10px 16px; }
   .appeal__footer .appeal__footnote { display: none; }
   .appeal__content .appeal__footnote--inline { display: block; margin-top: 8px; }

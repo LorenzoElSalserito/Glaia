@@ -11,6 +11,7 @@ function run(label, command, args) {
 }
 try {
   run('application build and icon generation', 'npm', ['run', 'build'])
+  run('Linux application card', process.execPath, ['scripts/linux-files.cjs'])
   run('packaging verification', process.execPath, ['scripts/verify-packaging-assets.js'])
 } catch (error) {
   console.error(`[package-prepare] ${error.message}`)

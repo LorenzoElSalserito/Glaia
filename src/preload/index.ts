@@ -4,6 +4,7 @@ import { LOG_IPC_CHANNEL, nowIso, type LogLevel, type LogRecord } from '../share
 import type { GlaiaApi, ImportResult } from './index.d'
 import type {
   AppSettings,
+  AssistantLaunch,
   DonationAmount,
   DonationAppealInfo,
   ProviderManifest,
@@ -69,6 +70,19 @@ const api: GlaiaApi = {
       ipcRenderer.invoke(IpcChannels.ProvidersImport),
     reorder: (ids: string[]): Promise<ProviderManifest[]> =>
       ipcRenderer.invoke(IpcChannels.ProvidersReorder, ids),
+    onChanged: (callback: (providers: ProviderManifest[]) => void): (() => void) => {
+      const handler = (_event: unknown, providers: ProviderManifest[]) => callback(providers)
+      ipcRenderer.on(IpcChannels.ProvidersChanged, handler)
+      return () => { ipcRenderer.removeListener(IpcChannels.ProvidersChanged, handler) }
+    },
+    onShow: (callback: (providerId: string) => void): (() => void) => {
+      const handler = (_event: unknown, providerId: string) => callback(providerId)
+      ipcRenderer.on(IpcChannels.ProviderShow, handler)
+      return () => { ipcRenderer.removeListener(IpcChannels.ProviderShow, handler) }
+    },
+  },
+  assistants: {
+    launch: (): Promise<AssistantLaunch> => ipcRenderer.invoke(IpcChannels.AssistantsLaunch),
   },
   providerView: {
     open: (providerId: string): Promise<boolean> =>

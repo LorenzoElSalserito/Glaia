@@ -16,6 +16,8 @@ import { IpcChannels } from '../shared/contracts'
 import type { SettingsManager } from './settings'
 
 const HIDDEN_BOUNDS = { x: 0, y: 0, width: 0, height: 0 }
+/** Chromium's code for a load that was stopped. */
+const ERR_ABORTED = -3
 
 type ContextMenuLabels = {
   cut: string
@@ -44,6 +46,8 @@ export class ViewManager {
   private currentProvider: ProviderManifest | null = null
   private hostBounds: ProviderViewBounds | null = null
   private visible = true
+  /** Why the page on screen did not load, until the next load. */
+  private failure: { code: string; message: string } | null = null
   private readonly mainWindow: BrowserWindow
   private readonly settingsManager: SettingsManager
   /** App shortcuts that must work with the focus inside the provider page. */
@@ -78,6 +82,7 @@ export class ViewManager {
     this.detachCurrentView()
 
     this.currentProvider = provider
+    this.failure = null
 
     const partitionSession = session.fromPartition(provider.partition)
     this.applySessionPolicies(partitionSession, provider)
@@ -94,7 +99,7 @@ export class ViewManager {
       },
     })
 
-    this.attachWebContentsListeners(view, provider)
+    this.attachWebContentsListeners(view)
 
     if (provider.userAgentMode === 'custom' && provider.customUserAgent) {
       view.webContents.setUserAgent(provider.customUserAgent)
@@ -106,6 +111,26 @@ export class ViewManager {
     this.applyBounds()
 
     void view.webContents.loadURL(provider.startUrl)
+  }
+
+  /**
+   * The catalog changed: the provider on screen takes its new details. Its page
+   * opens again when the person gave it another address, when it had not loaded,
+   * or when its session changed; otherwise it stays, with what is written in it.
+   */
+  public follow(providers: ProviderManifest[], byPerson: boolean): void {
+    const before = this.currentProvider
+    const provider = providers.find((item) => item.id === before?.id)
+    if (!before || !provider || !this.currentView) return
+    const newAddress = provider.startUrl !== before.startUrl && (byPerson || this.failure)
+    // A page keeps the session it was opened in, with the permissions of that session.
+    if (newAddress || provider.partition !== before.partition) {
+      this.detachCurrentView()
+      this.openProvider(provider)
+      return
+    }
+    this.currentProvider = provider
+    this.applySessionPolicies(session.fromPartition(provider.partition), provider)
   }
 
   /** Keyboard focus goes to the provider page (WCAG 2.1.1). */
@@ -173,7 +198,8 @@ export class ViewManager {
 
   public openExternal(): void {
     if (!this.currentView) return
-    const url = this.currentView.webContents.getURL()
+    // A first page that did not load leaves no address behind.
+    const url = this.currentView.webContents.getURL() || this.currentProvider?.startUrl
     if (url && url.startsWith('https://')) {
       void shell.openExternal(url)
     }
@@ -229,16 +255,15 @@ export class ViewManager {
     this.currentView = null
   }
 
-  private attachWebContentsListeners(
-    view: WebContentsView,
-    provider: ProviderManifest
-  ): void {
+  private attachWebContentsListeners(view: WebContentsView): void {
     const wc = view.webContents
 
     wc.on('before-input-event', this.onBeforeInput)
 
     wc.setWindowOpenHandler((details) => {
       const url = details.url
+      const provider = this.currentProvider
+      if (!provider) return { action: 'deny' }
       const isExternalAllowed = this.matchesExternal(url, provider)
       if (isExternalAllowed || !provider.allowPopups) {
         if (url.startsWith('https://')) {
@@ -252,6 +277,8 @@ export class ViewManager {
     wc.on('will-navigate', (event, url) => {
       try {
         const parsed = new URL(url)
+        const provider = this.currentProvider
+        if (!provider) return event.preventDefault()
         if (this.matchesExternal(url, provider)) {
           event.preventDefault()
           if (url.startsWith('https://')) void shell.openExternal(url)
@@ -302,7 +329,13 @@ export class ViewManager {
     wc.on('did-navigate-in-page', () => this.broadcastState())
     wc.on('did-fail-load', (_event, errorCode, errorDescription, _url, isMainFrame) => {
       if (!isMainFrame) return
-      this.broadcastState(String(errorCode), errorDescription)
+      // A load stopped by the person or by the next one is not a failure.
+      if (errorCode === ERR_ABORTED) return
+      this.failure = { code: String(errorCode), message: errorDescription }
+      this.broadcastState()
+    })
+    wc.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) this.failure = null
     })
   }
 
@@ -375,20 +408,17 @@ export class ViewManager {
       canGoForward: wc.canGoForward(),
       isLoading: wc.isLoading(),
       currentUrl: wc.getURL() || null,
-      lastErrorCode: null,
-      lastErrorMessage: null,
+      lastErrorCode: this.failure?.code ?? null,
+      lastErrorMessage: this.failure?.message ?? null,
     }
   }
 
-  private broadcastState(errorCode?: string, errorMessage?: string): void {
+  private broadcastState(): void {
     if (!this.currentView || !this.currentProvider) {
       this.mainWindow.webContents.send(IpcChannels.ProviderViewState, null)
       return
     }
-    const state = this.computeState()
-    if (errorCode) state.lastErrorCode = errorCode
-    if (errorMessage) state.lastErrorMessage = errorMessage
-    this.mainWindow.webContents.send(IpcChannels.ProviderViewState, state)
+    this.mainWindow.webContents.send(IpcChannels.ProviderViewState, this.computeState())
   }
 
   public refreshLayout(): void {

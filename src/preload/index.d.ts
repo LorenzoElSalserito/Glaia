@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  AssistantLaunch,
   DonationAmount,
   DonationAppealInfo,
   ProviderManifest,
@@ -37,6 +38,14 @@ export interface GlaiaApi {
     import: () => Promise<ImportResult | null>
     /** Saves the catalog in this order; `ids` must list every provider once. */
     reorder: (ids: string[]) => Promise<ProviderManifest[]>
+    /** An assistant changed the catalog: the new list. */
+    onChanged: (callback: (providers: ProviderManifest[]) => void) => () => void
+    /** An assistant asked to show this provider. */
+    onShow: (callback: (providerId: string) => void) => () => void
+  }
+  assistants: {
+    /** How an assistant starts Glaia's server; puts the server in place. */
+    launch: () => Promise<AssistantLaunch>
   }
   providerView: {
     open: (providerId: string) => Promise<boolean>

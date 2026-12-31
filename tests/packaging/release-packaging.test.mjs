@@ -84,9 +84,19 @@ test('Linux release requires all formats, stable identity and portable icon', ()
   const pkg = JSON.parse(fs.readFileSync(meta.paths.packageJson))
   assert.deepEqual(pkg.build.linux.target, ['deb', 'rpm', 'AppImage'])
   assert.equal(pkg.build.rpm.packageName, pkg.name)
-  assert.equal(pkg.build.linux.desktop.Icon, 'glaia-desktop')
+  assert.equal(pkg.build.linux.desktop.entry.Icon, 'glaia')
   assert.ok(pkg.build.deb.depends.includes('libc6 (>= 2.28)'))
   assert.match(pkg.scripts.package, /build-distribution/)
+})
+
+test('the program is Glaia everywhere, without the first name', () => {
+  const { AppInfo } = require('app-builder-lib/out/appInfo')
+  const metadata = JSON.parse(fs.readFileSync(meta.paths.packageJson, 'utf8'))
+  const name = (options) => new AppInfo({ metadata, config: metadata.build, buildVersion: undefined }, null, options).productFilename
+  assert.equal(name(metadata.build.mac), 'Glaia')
+  assert.deepEqual([name(metadata.build.win), name(metadata.build.linux)], ['glaia', 'glaia'])
+  assert.equal(metadata.desktopName, 'glaia.desktop')
+  assert.equal(metadata.name, 'glaia')
 })
 
 test('packaged AGPL text exists instead of relying on an absent system file', () => {
@@ -94,6 +104,6 @@ test('packaged AGPL text exists instead of relying on an absent system file', ()
   assert.match(text, /GNU AFFERO GENERAL PUBLIC LICENSE/)
   assert.ok(text.length > 30000)
   const copyright = deb.buildCopyright({ author: { name: 'Test', email: 'test@example.test' } })
-  assert.match(copyright, /\/usr\/share\/doc\/glaia\/LICENSE/)
+  assert.match(copyright, /END OF TERMS AND CONDITIONS/)
   assert.ok(!copyright.includes('common-licenses/AGPL-3'))
 })

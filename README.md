@@ -20,6 +20,7 @@ one click. Glaia is open source (AGPL-3.0) and keeps everything on your computer
 - **Navigation bar.** Back, forward, reload, hard reload, home and "open in browser".
 - **Per-provider reset.** Clear cookies, cache and storage for one provider only.
 - **Catalog import/export** as JSON.
+- **AI assistants.** Claude, Codex, Gemini CLI and other MCP clients can read the provider catalog or, if you allow it, change it. Off until you turn it on.
 - **Zoom** from 25% to 200%, saved and applied to the interface and the providers.
 - **Light and dark themes**, Italian and English interface, reduced-motion option.
 - Linux (DEB, RPM, AppImage), Windows and macOS builds.
@@ -33,6 +34,23 @@ one click. Glaia is open source (AGPL-3.0) and keeps everything on your computer
 - **Accessibility.** The target is WCAG 2.2 level AA: keyboard navigation, visible
   focus, readable contrast in both themes.
 - **No dark patterns.** Destructive actions are confirmed and explained.
+
+## AI assistants
+
+Glaia includes an MCP server, so an AI assistant on your computer can manage the
+providers in the sidebar: list them, add one, change its name, note or address,
+put them in order, and show one in the open window.
+
+1. Open **Settings → AI assistants** and choose what an assistant may do: read
+   the catalog, or read and change it. It is off by default.
+2. Choose your assistant and copy the configuration Glaia shows.
+3. Paste it where the text below the choice says.
+
+The assistant starts the server itself. The server opens no port and makes no
+network connection. It never gives out provider pages, conversations, cookies
+or sign-ins, it cannot delete a provider, and it cannot move one to another
+site. What the assistant reads from the catalog is sent to the company that
+runs it. Choosing **Nothing** again stops it at once.
 
 ## What Glaia does not do
 
@@ -110,14 +128,13 @@ Il comando termina con errore se manca un formato o fallisce la certificazione.
 Commit e push non fanno parte del comando.
 
 Prerequisiti di build su Debian/Ubuntu: `fakeroot`, `rpm`, `cpio`,
-`desktop-file-utils`, `lintian`, `xvfb`, `util-linux`, `tar`, `xz-utils` e Git con
+`desktop-file-utils`, `appstream`, `binutils`, `lintian`, `xvfb`, `util-linux`, `tar`, `xz-utils` e Git con
 cronologia delle release. Servono user namespace abilitati per i test isolati.
 È possibile indicare Xvfb con `GLAIA_XVFB=/percorso/Xvfb`.
 
-RPM usa una spec nativa: il vecchio FPM incluso in electron-builder 24 imposta un
-buildroot incompatibile con RPM 4.20. DEB e AppImage continuano a usare
-electron-builder; gli script verificano che i tre formati contengano lo stesso
-`app.asar`. L’icona usa il nome di tema `glaia-desktop`, valido anche nell’AppImage.
+RPM usa una spec nativa, a partire dai file del DEB già rifinito. DEB e AppImage
+usano electron-builder; gli script verificano che i tre formati contengano lo stesso
+`app.asar`. L’icona usa il nome di tema `glaia`, valido anche nell’AppImage.
 
 La certificazione automatica controlla struttura e licenze, desktop entry,
 dipendenze ELF sull’host, installazione/upgrade/rimozione DEB e RPM in root
@@ -135,8 +152,14 @@ delle dipendenze: verificano il ciclo di installazione, non ogni distribuzione
 Fedora/Debian disponibile. Le release precedenti sono ricostruite da Git con lo
 stesso runtime Electron. Lintian viene applicato al DEB con sole eccezioni
 esplicite per `/opt` e librerie/simboli del runtime Electron originale; non si
-tratta di un pacchetto candidato all’archivio Debian. AppImage viene avviata con
-`APPIMAGE_EXTRACT_AND_RUN=1`, senza dipendere da FUSE.
+tratta di un pacchetto candidato all’archivio Debian. Nella certificazione AppImage
+viene avviata con `APPIMAGE_EXTRACT_AND_RUN=1`; sul computer si apre senza FUSE 2.
+
+`node scripts/verify-linux-packages.cjs` controlla che ogni libreria di sistema
+usata sia dichiarata, che ci siano scheda per i centri software, licenza per
+esteso e icone nelle misure standard, e che il comando resti dopo un
+aggiornamento. La certificazione avvia anche il server per gli assistenti IA dal
+programma di ogni pacchetto; per Windows e macOS lo fa la CI.
 
 Per aggiornare, chiudere Glaia e installare il nuovo DEB/RPM con il package manager
 oppure sostituire l’AppImage. Conservare `Documenti/Glaia` e il profilo Glaia in

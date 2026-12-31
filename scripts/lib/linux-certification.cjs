@@ -27,12 +27,12 @@ function inspectLinuxArtifact(root, extension, work) {
     assert.match(metadata, /libc6 \(>= 2\.28\)/)
     run('dpkg-deb', ['-R', file, destination])
     run('md5sum', ['--quiet', '-c', path.join(destination, 'DEBIAN/md5sums')], { cwd: destination })
-    assert.ok(fs.existsSync(path.join(destination, 'usr/share/doc/glaia/LICENSE')))
+    assert.match(fs.readFileSync(path.join(destination, 'usr/share/doc/glaia/copyright'), 'utf8'), /END OF TERMS AND CONDITIONS/)
     const scripts = ['postinst', 'prerm'].map((name) => fs.readFileSync(path.join(destination, 'DEBIAN', name), 'utf8'))
     assert.match(scripts[0], /set -eu/)
     assert.match(scripts[1], /0\|remove\|purge/)
     payload = path.join(destination, 'opt/Glaia')
-    desktop = path.join(destination, 'usr/share/applications/glaia-desktop.desktop')
+    desktop = path.join(destination, 'usr/share/applications/glaia.desktop')
   } else if (extension === 'rpm') {
     const db = path.join(work, 'rpm-query')
     run('rpm', ['--dbpath', db, '--initdb'])
@@ -45,7 +45,7 @@ function inspectLinuxArtifact(root, extension, work) {
     // Positional shell parameter, never interpolate paths into shell source.
     run('bash', ['-o', 'pipefail', '-c', 'rpm2cpio "$1" | cpio -idm --quiet', 'extract-rpm', file], { cwd: destination })
     payload = path.join(destination, 'opt/Glaia')
-    desktop = path.join(destination, 'usr/share/applications/glaia-desktop.desktop')
+    desktop = path.join(destination, 'usr/share/applications/glaia.desktop')
     // FPM must not claim ownership of distribution-owned top-level directories.
     const names = rpm(['-qpl', file]).trim().split('\n')
     for (const forbidden of ['/usr', '/usr/bin', '/usr/share', '/opt']) assert.ok(!names.includes(forbidden), `RPM owns ${forbidden}`)
@@ -56,14 +56,14 @@ function inspectLinuxArtifact(root, extension, work) {
     assert.ok(fs.statSync(file).mode & 0o111, 'AppImage executable')
     run(file, ['--appimage-extract'], { cwd: destination, stdio: ['ignore', 'ignore', 'pipe'] })
     payload = path.join(destination, 'squashfs-root')
-    desktop = path.join(payload, 'glaia-desktop.desktop')
+    desktop = path.join(payload, 'glaia.desktop')
     metadata = fs.readFileSync(desktop, 'utf8')
   }
   run('desktop-file-validate', [desktop])
-  const icon = extension === 'AppImage' ? path.join(payload, 'glaia-desktop.png') : path.join(destination, 'usr/share/pixmaps/glaia-desktop.png')
-  assert.ok(fs.statSync(icon).size > 0, 'desktop icon resolves without nonstandard hicolor sizes')
+  const icon = extension === 'AppImage' ? path.join(payload, 'glaia.png') : path.join(destination, 'usr/share/icons/hicolor/256x256/apps/glaia.png')
+  assert.ok(fs.statSync(icon).size > 0, 'the icon named by the desktop entry is in the theme')
   const desktopText = fs.readFileSync(desktop, 'utf8')
-  assert.match(desktopText, /^Icon=glaia-desktop$/m)
+  assert.match(desktopText, /^Icon=glaia$/m)
   const resources = path.join(payload, 'resources')
   if (extension !== 'AppImage') assert.equal(fs.readFileSync(path.join(resources, 'package-type'), 'utf8'), extension)
   const archive = path.join(resources, 'app.asar')
@@ -73,7 +73,7 @@ function inspectLinuxArtifact(root, extension, work) {
   assert.equal(sha(path.join(resources, 'LICENSE.glaia.txt')), sha(path.join(root, 'LICENSE')))
   assert.ok(fs.existsSync(path.join(payload, 'LICENSE.electron.txt')))
   assert.ok(fs.existsSync(path.join(payload, 'LICENSES.chromium.html')))
-  const executable = path.join(payload, 'glaia-desktop')
+  const executable = path.join(payload, 'glaia')
   assert.ok(fs.statSync(executable).mode & 0o111)
   const libraries = run('ldd', [executable])
   assert.ok(!libraries.includes('not found'), 'host resolves runtime libraries')
@@ -84,7 +84,8 @@ function inspectLinuxArtifact(root, extension, work) {
 async function prepareBaselines(root, runtime, work, currentVersion) {
   const versions = new Set()
   const baselines = []
-  const commits = run('git', ['log', '--format=%H', '-100', '--', 'package.json'], { cwd: root }).trim().split('\n')
+  // The last commit of a version, not the one that raised it: the built files may have followed later.
+  const commits = run('git', ['log', '--format=%H', '-100', '--', 'package.json', 'out'], { cwd: root }).trim().split('\n')
   for (const ref of commits) {
     const pkg = JSON.parse(run('git', ['show', `${ref}:package.json`], { cwd: root }))
     if (pkg.version === currentVersion || versions.has(pkg.version)) continue
@@ -108,7 +109,7 @@ async function prepareBaselines(root, runtime, work, currentVersion) {
     }
     await asar.createPackage(source, path.join(destination, 'resources/app.asar'))
     fs.rmSync(source, { recursive: true, force: true })
-    baselines.push({ version: pkg.version, ref, executable: path.join(destination, 'glaia-desktop') })
+    baselines.push({ version: pkg.version, ref, executable: path.join(destination, 'glaia') })
     if (baselines.length === 2) break
   }
   assert.ok(baselines.length, 'Git history must include a previous release for migration certification')

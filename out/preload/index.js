@@ -9,6 +9,8 @@ const IpcChannels = {
   ProvidersExport: "providers:export",
   ProvidersImport: "providers:import",
   ProvidersReorder: "providers:reorder",
+  /** main → renderer: an assistant changed the catalog; carries the new list. */
+  ProvidersChanged: "providers:changed",
   ProviderViewOpen: "provider-view:open",
   ProviderViewClose: "provider-view:close",
   ProviderViewReload: "provider-view:reload",
@@ -32,7 +34,10 @@ const IpcChannels = {
   /** main → renderer: Ctrl+K pressed in the shell or in the provider view (before-input-event). */
   QuickSwitcherToggle: "quick-switcher:toggle",
   /** main → renderer: Ctrl+1…9, with the index (0…8) of the provider to open. */
-  ProviderShortcut: "provider:shortcut"
+  ProviderShortcut: "provider:shortcut",
+  /** main → renderer: an assistant asked to show this provider (its id). */
+  ProviderShow: "provider:show",
+  AssistantsLaunch: "assistants:launch"
 };
 const LOG_IPC_CHANNEL = "glaia:log";
 function nowIso() {
@@ -82,7 +87,24 @@ const api = {
     resetSession: (providerId) => electron.ipcRenderer.invoke(IpcChannels.ProvidersResetSession, providerId),
     export: () => electron.ipcRenderer.invoke(IpcChannels.ProvidersExport),
     import: () => electron.ipcRenderer.invoke(IpcChannels.ProvidersImport),
-    reorder: (ids) => electron.ipcRenderer.invoke(IpcChannels.ProvidersReorder, ids)
+    reorder: (ids) => electron.ipcRenderer.invoke(IpcChannels.ProvidersReorder, ids),
+    onChanged: (callback) => {
+      const handler = (_event, providers) => callback(providers);
+      electron.ipcRenderer.on(IpcChannels.ProvidersChanged, handler);
+      return () => {
+        electron.ipcRenderer.removeListener(IpcChannels.ProvidersChanged, handler);
+      };
+    },
+    onShow: (callback) => {
+      const handler = (_event, providerId) => callback(providerId);
+      electron.ipcRenderer.on(IpcChannels.ProviderShow, handler);
+      return () => {
+        electron.ipcRenderer.removeListener(IpcChannels.ProviderShow, handler);
+      };
+    }
+  },
+  assistants: {
+    launch: () => electron.ipcRenderer.invoke(IpcChannels.AssistantsLaunch)
   },
   providerView: {
     open: (providerId) => electron.ipcRenderer.invoke(IpcChannels.ProviderViewOpen, providerId),

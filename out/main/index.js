@@ -4,7 +4,7 @@ const path = require("path");
 const fs = require("fs");
 const zod = require("zod");
 const util = require("util");
-const version = "0.2.2";
+const version = "0.2.3";
 const packageJson = {
   version
 };
@@ -46,7 +46,9 @@ const AppSettingsSchema = zod.z.object({
   compactSidebar: zod.z.boolean().default(false),
   showProviderLabels: zod.z.boolean().default(true),
   reducedMotion: zod.z.boolean().default(false),
-  confirmBeforeReset: zod.z.boolean().default(true)
+  confirmBeforeReset: zod.z.boolean().default(true),
+  /** What an AI assistant on this computer may do with the catalog, through the MCP server. */
+  assistantAccess: zod.z.enum(["off", "read", "write"]).default("off")
 });
 const IpcChannels = {
   ProvidersList: "providers:list",
@@ -57,6 +59,8 @@ const IpcChannels = {
   ProvidersExport: "providers:export",
   ProvidersImport: "providers:import",
   ProvidersReorder: "providers:reorder",
+  /** main → renderer: an assistant changed the catalog; carries the new list. */
+  ProvidersChanged: "providers:changed",
   ProviderViewOpen: "provider-view:open",
   ProviderViewClose: "provider-view:close",
   ProviderViewReload: "provider-view:reload",
@@ -80,7 +84,10 @@ const IpcChannels = {
   /** main → renderer: Ctrl+K pressed in the shell or in the provider view (before-input-event). */
   QuickSwitcherToggle: "quick-switcher:toggle",
   /** main → renderer: Ctrl+1…9, with the index (0…8) of the provider to open. */
-  ProviderShortcut: "provider:shortcut"
+  ProviderShortcut: "provider:shortcut",
+  /** main → renderer: an assistant asked to show this provider (its id). */
+  ProviderShow: "provider:show",
+  AssistantsLaunch: "assistants:launch"
 };
 const DONATION_AMOUNTS = [5, 10, 25, 50];
 const monthKey$1 = zod.z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
@@ -101,23 +108,29 @@ const UpdateReminderStateSchema = zod.z.object({
   /** When the reminder was last shown (ISO date), or null. */
   lastShownAt: zod.z.string().datetime().nullable().default(null)
 });
-function getGlaiaDocumentsDir() {
-  return path.join(electron.app.getPath("documents"), "Glaia");
-}
-function getSettingsPath() {
-  return path.join(getGlaiaDocumentsDir(), "settings.json");
-}
-function getProviderCatalogPath() {
-  return path.join(getGlaiaDocumentsDir(), "providers.catalog.json");
-}
-function getLogPath() {
-  return path.join(getGlaiaDocumentsDir(), "logs", "glaia.log");
-}
-function getDonationAppealPath() {
-  return path.join(getGlaiaDocumentsDir(), "donation-appeal.json");
-}
-function getUpdateReminderPath() {
-  return path.join(getGlaiaDocumentsDir(), "update-reminder.json");
+const WAIT_MS = 20;
+const STALE_MS = 5e3;
+const isAbandoned = (lockPath) => fs.promises.stat(lockPath).then(({ mtimeMs }) => Math.abs(Date.now() - mtimeMs) > STALE_MS, () => false);
+async function withFileLock(lockPath, work) {
+  await fs.promises.mkdir(path.dirname(lockPath), { recursive: true });
+  for (; ; ) {
+    try {
+      await (await fs.promises.open(lockPath, "wx")).close();
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if (await isAbandoned(lockPath)) {
+        await withFileLock(`${lockPath}.abandoned`, async () => {
+          if (await isAbandoned(lockPath)) await fs.promises.rm(lockPath, { force: true });
+        });
+      } else await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    await fs.promises.rm(lockPath, { force: true });
+  }
 }
 function applyOrder(items, ids) {
   const byId = new Map(items.map((item) => [item.id, item]));
@@ -258,24 +271,36 @@ const DEFAULT_PROVIDERS = DEFAULT_PROVIDERS_INPUT.map(
   (input) => ProviderManifestSchema.parse(input)
 );
 class ProviderRegistry {
-  providers = [];
-  catalogPath;
-  constructor(catalogPath) {
-    this.catalogPath = catalogPath ?? getProviderCatalogPath();
+  /** `legacyPath`: where the catalog was kept before it moved to Documents. */
+  constructor(catalogPath, legacyPath) {
+    this.catalogPath = catalogPath;
+    this.legacyPath = legacyPath;
   }
+  providers = [];
+  /** Whether the catalog was read at least once: only then is there something to change and save. */
+  known = false;
+  /** How the catalog on disk is kept before a change is saved over it; null when Glaia understands all of it. */
+  aside = null;
+  queue = Promise.resolve();
   async load() {
+    this.known = true;
     try {
       const data = await fs.promises.readFile(this.catalogPath, "utf8");
       const parsed = JSON.parse(data);
       this.providers = this.parseProviders(parsed);
-      if (this.providers.length === 0) {
-        this.providers = [...DEFAULT_PROVIDERS];
-        await this.save();
+      const written = this.entriesIn(parsed);
+      if (this.providers.length > 0) {
+        if (this.providers.length < written) await this.keepAside(fs.promises.copyFile);
+        return;
       }
+      if (written > 0) await this.keepAside(fs.promises.rename);
+      this.providers = [...DEFAULT_PROVIDERS];
+      await this.save();
     } catch (e) {
       const err = e;
       if (err.code !== "ENOENT") {
         console.error("[registry] failed to read catalog", err);
+        await this.keepAside(fs.promises.rename);
       }
       const migrated = await this.tryLoadLegacyCatalog();
       if (migrated) return;
@@ -283,11 +308,16 @@ class ProviderRegistry {
       await this.save();
     }
   }
+  /** Keeps a catalog Glaia cannot use, whole or in part, before a new one takes its place: the person's providers may still be in it. */
+  async keepAside(how) {
+    await how(this.catalogPath, `${this.catalogPath}.damaged`).catch((error) => {
+      console.error("[registry] failed to keep the damaged catalog", error);
+    });
+  }
   async tryLoadLegacyCatalog() {
-    const legacyPath = path.join(electron.app.getPath("userData"), "providers.catalog.json");
-    if (legacyPath === this.catalogPath) return false;
+    if (!this.legacyPath || this.legacyPath === this.catalogPath) return false;
     try {
-      const data = await fs.promises.readFile(legacyPath, "utf8");
+      const data = await fs.promises.readFile(this.legacyPath, "utf8");
       const parsed = JSON.parse(data);
       this.providers = this.parseProviders(parsed);
       if (this.providers.length === 0) return false;
@@ -296,6 +326,11 @@ class ProviderRegistry {
     } catch {
       return false;
     }
+  }
+  /** How many entries a catalog holds, understood or not. One without a list counts as one. */
+  entriesIn(raw) {
+    const listed = raw?.providers;
+    return Array.isArray(listed) ? listed.length : 1;
   }
   parseProviders(raw) {
     if (!raw || typeof raw !== "object") return [];
@@ -316,6 +351,50 @@ class ProviderRegistry {
     }
     return valid;
   }
+  enqueue(work) {
+    const run = this.queue.then(work);
+    this.queue = run.catch(() => {
+    });
+    return run;
+  }
+  /** False until a catalog was read: what `list` gives then says nothing about the one on disk. */
+  get isKnown() {
+    return this.known;
+  }
+  /** Takes the catalog from disk again, after the change in progress; true when another process had changed it. */
+  refresh() {
+    return this.enqueue(() => this.readAgain());
+  }
+  async readAgain() {
+    let raw;
+    try {
+      raw = JSON.parse(await fs.promises.readFile(this.catalogPath, "utf8"));
+    } catch (error) {
+      this.aside = error.code === "ENOENT" ? null : fs.promises.rename;
+      return false;
+    }
+    const providers = this.parseProviders(raw);
+    const written = this.entriesIn(raw);
+    this.aside = providers.length < written ? fs.promises.copyFile : null;
+    if (providers.length === 0 && written > 0) return false;
+    this.known = true;
+    if (JSON.stringify(providers) === JSON.stringify(this.providers)) return false;
+    this.providers = providers;
+    return true;
+  }
+  /** One change at a time, on the catalog as it is on disk now. When `work` throws, nothing is saved. */
+  change(work) {
+    return this.enqueue(
+      () => withFileLock(`${this.catalogPath}.lock`, async () => {
+        await this.readAgain();
+        if (!this.known) throw new Error("The catalog of providers cannot be read");
+        const result = work();
+        if (this.aside) await this.keepAside(this.aside);
+        await this.save();
+        return result;
+      })
+    );
+  }
   list() {
     return [...this.providers];
   }
@@ -324,56 +403,61 @@ class ProviderRegistry {
   }
   async create(input) {
     const provider = ProviderManifestSchema.parse(input);
-    if (this.providers.some((p) => p.id === provider.id)) {
-      throw new Error(`Provider with id "${provider.id}" already exists`);
-    }
-    this.providers.push(provider);
-    await this.save();
-    return provider;
+    return this.change(() => {
+      if (this.providers.some((p) => p.id === provider.id)) {
+        throw new Error(`Provider with id "${provider.id}" already exists`);
+      }
+      this.providers.push(provider);
+      return provider;
+    });
   }
   async update(input) {
     const provider = ProviderManifestSchema.parse(input);
-    const index = this.providers.findIndex((p) => p.id === provider.id);
-    if (index < 0) {
-      throw new Error(`Provider with id "${provider.id}" not found`);
-    }
-    this.providers[index] = provider;
-    await this.save();
-    return provider;
+    return this.change(() => {
+      const index = this.providers.findIndex((p) => p.id === provider.id);
+      if (index < 0) {
+        throw new Error(`Provider with id "${provider.id}" not found`);
+      }
+      this.providers[index] = provider;
+      return provider;
+    });
   }
   async delete(providerId) {
-    const before = this.providers.length;
-    this.providers = this.providers.filter((p) => p.id !== providerId);
-    const removed = this.providers.length !== before;
-    if (removed) await this.save();
-    return removed;
+    return this.change(() => {
+      const before = this.providers.length;
+      this.providers = this.providers.filter((p) => p.id !== providerId);
+      return this.providers.length !== before;
+    });
   }
   /** Saves a new order; `ids` must list every provider exactly once. */
   async reorder(ids) {
     if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) {
       throw new Error("The new order must be a list of provider ids");
     }
-    this.providers = applyOrder(this.providers, ids);
-    await this.save();
-    return this.list();
+    return this.change(() => {
+      this.providers = applyOrder(this.providers, ids);
+      return this.list();
+    });
   }
   async importCatalog(raw) {
     const valid = this.parseProviders(raw);
-    let imported = 0;
-    let updated = 0;
-    const skipped = Array.isArray(raw.providers) ? raw.providers.length - valid.length : 0;
-    for (const provider of valid) {
-      const idx = this.providers.findIndex((p) => p.id === provider.id);
-      if (idx >= 0) {
-        this.providers[idx] = provider;
-        updated++;
-      } else {
-        this.providers.push(provider);
-        imported++;
+    const listed = raw?.providers;
+    const skipped = Array.isArray(listed) ? listed.length - valid.length : 0;
+    return this.change(() => {
+      let imported = 0;
+      let updated = 0;
+      for (const provider of valid) {
+        const idx = this.providers.findIndex((p) => p.id === provider.id);
+        if (idx >= 0) {
+          this.providers[idx] = provider;
+          updated++;
+        } else {
+          this.providers.push(provider);
+          imported++;
+        }
       }
-    }
-    await this.save();
-    return { imported, updated, skipped };
+      return { imported, updated, skipped };
+    });
   }
   exportCatalog() {
     return ProviderCatalogSchema.parse({
@@ -384,13 +468,14 @@ class ProviderRegistry {
   }
   async save() {
     const catalog = this.exportCatalog();
-    const tmp = `${this.catalogPath}.tmp`;
+    const tmp = `${this.catalogPath}.${process.pid}.tmp`;
     await fs.promises.mkdir(path.dirname(this.catalogPath), { recursive: true });
     await fs.promises.writeFile(tmp, JSON.stringify(catalog, null, 2), "utf8");
     await fs.promises.rename(tmp, this.catalogPath);
   }
 }
 const HIDDEN_BOUNDS = { x: 0, y: 0, width: 0, height: 0 };
+const ERR_ABORTED = -3;
 const CONTEXT_MENU_LABELS = {
   it: {
     cut: "Taglia",
@@ -410,6 +495,8 @@ class ViewManager {
   currentProvider = null;
   hostBounds = null;
   visible = true;
+  /** Why the page on screen did not load, until the next load. */
+  failure = null;
   mainWindow;
   settingsManager;
   /** App shortcuts that must work with the focus inside the provider page. */
@@ -432,6 +519,7 @@ class ViewManager {
     }
     this.detachCurrentView();
     this.currentProvider = provider;
+    this.failure = null;
     const partitionSession = electron.session.fromPartition(provider.partition);
     this.applySessionPolicies(partitionSession, provider);
     const view = new electron.WebContentsView({
@@ -445,7 +533,7 @@ class ViewManager {
         spellcheck: true
       }
     });
-    this.attachWebContentsListeners(view, provider);
+    this.attachWebContentsListeners(view);
     if (provider.userAgentMode === "custom" && provider.customUserAgent) {
       view.webContents.setUserAgent(provider.customUserAgent);
     }
@@ -454,6 +542,24 @@ class ViewManager {
     this.mainWindow.contentView.addChildView(view);
     this.applyBounds();
     void view.webContents.loadURL(provider.startUrl);
+  }
+  /**
+   * The catalog changed: the provider on screen takes its new details. Its page
+   * opens again when the person gave it another address, when it had not loaded,
+   * or when its session changed; otherwise it stays, with what is written in it.
+   */
+  follow(providers, byPerson) {
+    const before = this.currentProvider;
+    const provider = providers.find((item) => item.id === before?.id);
+    if (!before || !provider || !this.currentView) return;
+    const newAddress = provider.startUrl !== before.startUrl && (byPerson || this.failure);
+    if (newAddress || provider.partition !== before.partition) {
+      this.detachCurrentView();
+      this.openProvider(provider);
+      return;
+    }
+    this.currentProvider = provider;
+    this.applySessionPolicies(electron.session.fromPartition(provider.partition), provider);
   }
   /** Keyboard focus goes to the provider page (WCAG 2.1.1). */
   focusProvider() {
@@ -509,7 +615,7 @@ class ViewManager {
   }
   openExternal() {
     if (!this.currentView) return;
-    const url = this.currentView.webContents.getURL();
+    const url = this.currentView.webContents.getURL() || this.currentProvider?.startUrl;
     if (url && url.startsWith("https://")) {
       void electron.shell.openExternal(url);
     }
@@ -556,11 +662,13 @@ class ViewManager {
     }
     this.currentView = null;
   }
-  attachWebContentsListeners(view, provider) {
+  attachWebContentsListeners(view) {
     const wc = view.webContents;
     wc.on("before-input-event", this.onBeforeInput);
     wc.setWindowOpenHandler((details) => {
       const url = details.url;
+      const provider = this.currentProvider;
+      if (!provider) return { action: "deny" };
       const isExternalAllowed = this.matchesExternal(url, provider);
       if (isExternalAllowed || !provider.allowPopups) {
         if (url.startsWith("https://")) {
@@ -573,6 +681,8 @@ class ViewManager {
     wc.on("will-navigate", (event, url) => {
       try {
         const parsed = new URL(url);
+        const provider = this.currentProvider;
+        if (!provider) return event.preventDefault();
         if (this.matchesExternal(url, provider)) {
           event.preventDefault();
           if (url.startsWith("https://")) void electron.shell.openExternal(url);
@@ -616,7 +726,12 @@ class ViewManager {
     wc.on("did-navigate-in-page", () => this.broadcastState());
     wc.on("did-fail-load", (_event, errorCode, errorDescription, _url, isMainFrame) => {
       if (!isMainFrame) return;
-      this.broadcastState(String(errorCode), errorDescription);
+      if (errorCode === ERR_ABORTED) return;
+      this.failure = { code: String(errorCode), message: errorDescription };
+      this.broadcastState();
+    });
+    wc.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) this.failure = null;
     });
   }
   applySessionPolicies(s, provider) {
@@ -684,19 +799,16 @@ class ViewManager {
       canGoForward: wc.canGoForward(),
       isLoading: wc.isLoading(),
       currentUrl: wc.getURL() || null,
-      lastErrorCode: null,
-      lastErrorMessage: null
+      lastErrorCode: this.failure?.code ?? null,
+      lastErrorMessage: this.failure?.message ?? null
     };
   }
-  broadcastState(errorCode, errorMessage) {
+  broadcastState() {
     if (!this.currentView || !this.currentProvider) {
       this.mainWindow.webContents.send(IpcChannels.ProviderViewState, null);
       return;
     }
-    const state = this.computeState();
-    if (errorCode) state.lastErrorCode = errorCode;
-    if (errorMessage) state.lastErrorMessage = errorMessage;
-    this.mainWindow.webContents.send(IpcChannels.ProviderViewState, state);
+    this.mainWindow.webContents.send(IpcChannels.ProviderViewState, this.computeState());
   }
   refreshLayout() {
     this.applyBounds();
@@ -713,11 +825,29 @@ function providerShortcutIndex(input) {
   const match = /^(?:Digit|Numpad)([1-9])$/.exec(input.code);
   return match ? Number(match[1]) - 1 : null;
 }
+function getGlaiaDocumentsDir() {
+  return path.join(electron.app.getPath("documents"), "Glaia");
+}
+function getSettingsPath() {
+  return path.join(getGlaiaDocumentsDir(), "settings.json");
+}
+function getProviderCatalogPath() {
+  return path.join(getGlaiaDocumentsDir(), "providers.catalog.json");
+}
+function getLogPath() {
+  return path.join(getGlaiaDocumentsDir(), "logs", "glaia.log");
+}
+function getDonationAppealPath() {
+  return path.join(getGlaiaDocumentsDir(), "donation-appeal.json");
+}
+function getUpdateReminderPath() {
+  return path.join(getGlaiaDocumentsDir(), "update-reminder.json");
+}
 const DEFAULT_SETTINGS = AppSettingsSchema.parse({
   schemaVersion: "1.0"
 });
 class SettingsManager {
-  saveQueue = Promise.resolve();
+  queue = Promise.resolve();
   settingsPath;
   currentSettings = DEFAULT_SETTINGS;
   constructor(settingsPath) {
@@ -786,14 +916,39 @@ class SettingsManager {
       throw new Error(`Invalid settings patch: ${result.error.message}`);
     }
     this.currentSettings = result.data;
-    const saved = result.data;
-    this.saveQueue = this.saveQueue.catch(() => {
-    }).then(() => this.save());
-    await this.saveQueue;
-    return saved;
+    return this.enqueue(
+      () => withFileLock(`${this.settingsPath}.lock`, async () => {
+        const assistantAccess = patch.assistantAccess ?? await this.savedAccess();
+        this.currentSettings = { ...this.currentSettings, assistantAccess };
+        await this.save();
+        return this.currentSettings;
+      })
+    );
+  }
+  /** Takes from disk what another open copy of Glaia lets assistants do; true when it changed. */
+  refreshAccess() {
+    return this.enqueue(async () => {
+      const assistantAccess = await this.savedAccess();
+      if (assistantAccess === this.currentSettings.assistantAccess) return false;
+      this.currentSettings = { ...this.currentSettings, assistantAccess };
+      return true;
+    });
+  }
+  async savedAccess() {
+    try {
+      return AppSettingsSchema.parse(JSON.parse(await fs.promises.readFile(this.settingsPath, "utf8"))).assistantAccess;
+    } catch {
+      return this.currentSettings.assistantAccess;
+    }
+  }
+  enqueue(work) {
+    const run = this.queue.then(work);
+    this.queue = run.catch(() => {
+    });
+    return run;
   }
   async save() {
-    const tmp = `${this.settingsPath}.tmp`;
+    const tmp = `${this.settingsPath}.${process.pid}.tmp`;
     await fs.promises.mkdir(path.dirname(this.settingsPath), { recursive: true });
     await fs.promises.writeFile(
       tmp,
@@ -802,6 +957,56 @@ class SettingsManager {
     );
     await fs.promises.rename(tmp, this.settingsPath);
   }
+}
+const SERVER_FILE = "glaia-mcp.cjs";
+async function installAssistantServer(options) {
+  const folder = path.join(options.userDataDir, "mcp");
+  const target = path.join(folder, SERVER_FILE);
+  const source = await fs.promises.readFile(options.source);
+  const current = await fs.promises.readFile(target).catch(() => null);
+  if (current?.equals(source)) return target;
+  await fs.promises.mkdir(folder, { recursive: true });
+  const temp = `${target}.${process.pid}.tmp`;
+  await fs.promises.writeFile(temp, source);
+  await fs.promises.rename(temp, target);
+  return target;
+}
+const APPIMAGE_ARGUMENTS = ["--no-sandbox"];
+function ownAppImage({ env, execPath }) {
+  if (!env["APPDIR"]) return void 0;
+  let folder = env["APPDIR"];
+  try {
+    folder = fs.realpathSync(folder);
+  } catch {
+  }
+  return execPath.startsWith(`${folder}/`) ? env["APPIMAGE"] : void 0;
+}
+async function assistantLaunch(options) {
+  return {
+    command: options.appImage ?? options.execPath,
+    args: [await installAssistantServer(options), ...options.appImage ? APPIMAGE_ARGUMENTS : []],
+    env: { ELECTRON_RUN_AS_NODE: "1", GLAIA_DATA_DIR: options.dataDir },
+    platform: process.platform
+  };
+}
+const OPEN_REQUEST_FILE = "open-request.json";
+const OpenRequestSchema = zod.z.object({ providerId: zod.z.string().min(1).max(64) });
+async function takeOpenRequest(dataDir) {
+  const file = path.join(dataDir, OPEN_REQUEST_FILE);
+  try {
+    const raw = await fs.promises.readFile(file, "utf8");
+    await fs.promises.rm(file);
+    return OpenRequestSchema.parse(JSON.parse(raw)).providerId;
+  } catch {
+    return null;
+  }
+}
+function watchDataFolder({ catalog, settings }, on) {
+  fs.watch(path.dirname(catalog), (_event, name) => {
+    if (name === path.basename(catalog)) on.catalog();
+    else if (name === path.basename(settings)) on.settings();
+    else if (name === OPEN_REQUEST_FILE) on.openRequest();
+  }).on("error", on.error);
 }
 class JsonStateStore {
   constructor(filePath, normalize, defaults) {
@@ -1048,7 +1253,10 @@ function createLogger(scope) {
 }
 const rootLogger = createLogger("glaia");
 const log = rootLogger.child("main");
-const registry = new ProviderRegistry();
+const registry = new ProviderRegistry(
+  getProviderCatalogPath(),
+  path.join(electron.app.getPath("userData"), "providers.catalog.json")
+);
 const settingsManager = new SettingsManager();
 const donationStore = new JsonStateStore(getDonationAppealPath(), normalizeAppealState, defaultAppealState);
 const updateStore = new JsonStateStore(getUpdateReminderPath(), normalizeUpdateState, defaultUpdateState);
@@ -1349,8 +1557,11 @@ async function createWindow() {
     log.warn("shell navigation blocked", { url });
     event.preventDefault();
   });
-  window.on("ready-to-show", () => {
-    log.info("shell ready-to-show");
+  let revealed = false;
+  const reveal = () => {
+    if (revealed || window.isDestroyed()) return;
+    revealed = true;
+    log.info("shell shown");
     window.show();
     closeSplashWindow();
     if (isDev && process.env["ELECTRON_RENDERER_URL"]) {
@@ -1365,7 +1576,9 @@ async function createWindow() {
         void recordProviderOpen();
       }
     }
-  });
+  };
+  window.on("ready-to-show", reveal);
+  window.webContents.on("did-finish-load", reveal);
   if (isDev && process.env["ELECTRON_RENDERER_URL"]) {
     log.info("loading dev renderer", { url: process.env["ELECTRON_RENDERER_URL"] });
     await window.loadURL(process.env["ELECTRON_RENDERER_URL"]);
@@ -1382,10 +1595,54 @@ async function recordProviderOpen() {
     log.warn("donation appeal counter not saved", { error: String(error) });
   }
 }
+const assistantServerOptions = () => ({
+  source: path.join(__dirname, "mcp", "glaia-mcp.cjs"),
+  userDataDir: electron.app.getPath("userData"),
+  dataDir: getGlaiaDocumentsDir(),
+  execPath: process.execPath,
+  appImage: ownAppImage(process)
+});
+async function showRequestedProvider() {
+  const providerId = await takeOpenRequest(getGlaiaDocumentsDir());
+  await settingsManager.refreshAccess();
+  if (!providerId || settingsManager.get().assistantAccess !== "write" || !registry.get(providerId)) return;
+  log.info("provider shown for an assistant", { id: providerId });
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    await updateSettings({ selectedProviderId: providerId });
+    await createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  mainWindow.webContents.send(IpcChannels.ProviderShow, providerId);
+}
+async function followAssistants() {
+  await takeOpenRequest(getGlaiaDocumentsDir());
+  const failed = (what) => (error) => log.warn(what, { error: String(error) });
+  watchDataFolder({ catalog: getProviderCatalogPath(), settings: getSettingsPath() }, {
+    catalog: () => {
+      registry.refresh().then((changed) => {
+        if (!changed) return;
+        viewManager?.follow(registry.list(), false);
+        mainWindow?.webContents.send(IpcChannels.ProvidersChanged, registry.list());
+      }, failed("catalog not read again"));
+    },
+    settings: () => {
+      settingsManager.refreshAccess().then((changed) => {
+        if (changed) mainWindow?.webContents.send(IpcChannels.SettingsChanged, settingsManager.get());
+      }, failed("settings not read again"));
+    },
+    openRequest: () => void showRequestedProvider().catch(failed("provider not shown")),
+    error: failed("data folder no longer followed")
+  });
+  if (settingsManager.get().assistantAccess !== "off") await installAssistantServer(assistantServerOptions());
+}
 function registerIpcHandlers() {
+  electron.ipcMain.handle(IpcChannels.AssistantsLaunch, () => assistantLaunch(assistantServerOptions()));
   electron.ipcMain.handle(IpcChannels.AppGetVersion, () => appVersion);
   electron.ipcMain.handle(IpcChannels.AppUpdateReminder, async () => {
-    const { show, record } = donationAppealShown ? { show: false, record: null } : decideUpdateReminder(/* @__PURE__ */ new Date("2026-12-08T08:35:56.050Z"), updateStore.get().lastShownAt, appealNow());
+    const { show, record } = donationAppealShown ? { show: false, record: null } : decideUpdateReminder(/* @__PURE__ */ new Date("2026-12-31T08:56:26.451Z"), updateStore.get().lastShownAt, appealNow());
     if (record) {
       try {
         await updateStore.update((state) => ({ ...state, lastShownAt: record }));
@@ -1393,12 +1650,12 @@ function registerIpcHandlers() {
         log.warn("update reminder date not saved", { error: String(error) });
       }
     }
-    if (show) log.info("showing update reminder", { builtAt: "2026-12-08T08:35:56.050Z" });
+    if (show) log.info("showing update reminder", { builtAt: "2026-12-31T08:56:26.451Z" });
     return {
       show,
       version: appVersion,
-      builtAt: "2026-12-08T08:35:56.050Z",
-      channel: updateChannel(process.platform, process.env, electron.app.isPackaged)
+      builtAt: "2026-12-31T08:56:26.451Z",
+      channel: updateChannel(process.platform, { APPIMAGE: ownAppImage(process) }, electron.app.isPackaged)
     };
   });
   electron.ipcMain.handle(IpcChannels.AppOpenReleases, async () => {
@@ -1460,6 +1717,7 @@ function registerIpcHandlers() {
     IpcChannels.ProvidersUpdate,
     async (_event, provider) => {
       const updated = await registry.update(provider);
+      viewManager?.follow([updated], true);
       log.info("provider updated", { id: updated.id });
       return updated;
     }
@@ -1524,6 +1782,7 @@ function registerIpcHandlers() {
       const content = await fs.promises.readFile(first, "utf8");
       const parsed = JSON.parse(content);
       const result = await registry.importCatalog(parsed);
+      viewManager?.follow(registry.list(), true);
       log.info("catalog imported", { filePath: first, ...result });
       return result;
     } catch (e) {
@@ -1602,11 +1861,11 @@ function registerIpcHandlers() {
 }
 function applyGlobalSecurity() {
   electron.session.defaultSession.setPermissionRequestHandler(
-    (_webContents, _permission, callback) => {
-      callback(false);
+    (_webContents, permission, callback) => {
+      callback(permission === "clipboard-sanitized-write");
     }
   );
-  electron.session.defaultSession.setPermissionCheckHandler(() => false);
+  electron.session.defaultSession.setPermissionCheckHandler((_webContents, permission) => permission === "clipboard-sanitized-write");
   electron.app.on(
     "certificate-error",
     (event, _webContents, url, error, _certificate, callback) => {
@@ -1644,6 +1903,7 @@ electron.app.whenReady().then(async () => {
   await updateStore.load();
   buildApplicationMenu();
   registerIpcHandlers();
+  await followAssistants().catch((error) => log.warn("assistants not followed", { error: String(error) }));
   await createWindow();
   electron.app.on("activate", () => {
     if (electron.BrowserWindow.getAllWindows().length === 0) void createWindow();
