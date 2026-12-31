@@ -11,6 +11,9 @@ export const IpcChannels = {
   ProvidersImport: 'providers:import',
   ProvidersReorder: 'providers:reorder',
 
+  /** main → renderer: an assistant changed the catalog; carries the new list. */
+  ProvidersChanged: 'providers:changed',
+
   ProviderViewOpen: 'provider-view:open',
   ProviderViewClose: 'provider-view:close',
   ProviderViewReload: 'provider-view:reload',
@@ -37,6 +40,9 @@ export const IpcChannels = {
   QuickSwitcherToggle: 'quick-switcher:toggle',
   /** main → renderer: Ctrl+1…9, with the index (0…8) of the provider to open. */
   ProviderShortcut: 'provider:shortcut',
+  /** main → renderer: an assistant asked to show this provider (its id). */
+  ProviderShow: 'provider:show',
+  AssistantsLaunch: 'assistants:launch',
 } as const
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]
